@@ -7,6 +7,7 @@
 
 #include <array>
 #include <vector>
+#include <set>
 #include "gpu_apriltag/gpu_apriltag.h"
 #include "gpu_apriltag/gpu_apriltag_impl.h"
 
@@ -21,8 +22,9 @@ namespace frc971_gpu_apriltag
     void FRC971GpuApriltagDetector::Detect(std::vector<GpuApriltagResult> &results,
                                            std::vector<std::array<cv::Point2d, 4>> &rejected_margin_corners,
                                            std::vector<std::array<cv::Point2d, 4>> &rejected_noconverge_corners,
-                                           const cv::Mat &color_image)
+                                           const cv::Mat &color_image,
+                                           const std::set<int> &valid_tags)
     {
-        impl_->Detect(results, rejected_margin_corners, rejected_noconverge_corners, color_image);
+        impl_->Detect(results, rejected_margin_corners, rejected_noconverge_corners, color_image, valid_tags);
     }
 } // namespace

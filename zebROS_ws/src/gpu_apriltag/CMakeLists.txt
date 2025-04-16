@@ -157,6 +157,7 @@ include_directories(
   ${FRC971}/third_party/apriltag
   ${glog_INCLUDE_DIRS}
   ${absl_INCLUDE_DIRS}
+  # /home/ubuntu/or-tools_x86_64_Ubuntu-22.04_cpp_v9.11.4210/include
 )
 
 set_source_files_properties(${FRC971}/frc971/orin/apriltag.cc PROPERTIES LANGUAGE CUDA)
@@ -188,7 +189,7 @@ add_library(${PROJECT_NAME}
   ${FRC971}/frc971/orin/grid_prior.cu
   ${FRC971}/frc971/orin/marker_dict.cpp
   ${FRC971}/frc971/orin/stag_decoder.cpp
-  ${FRC971}/frc971/orin/stage2_corners.cu
+  ${FRC971}/frc971/orin/stage2_corners.cpp
   ${FRC971}/frc971/orin/stage2_keypoint_group.cu
   ${FRC971}/frc971/orin/stage2_keypoint_group_trust.cpp
   ${FRC971}/frc971/orin/stage2_keypoint_trust.cu
@@ -220,7 +221,7 @@ add_library(${PROJECT_NAME}
 add_dependencies(${PROJECT_NAME} ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
 
 ## Specify libraries to link a library or executable target against
-target_link_libraries(${PROJECT_NAME}
+target_link_libraries(${PROJECT_NAME} PUBLIC
   ${catkin_LIBRARIES}
   ${OpenCV_LIBS}
   ${CUDA_LIBRARIES} 
@@ -231,6 +232,8 @@ target_link_libraries(${PROJECT_NAME}
   /usr/local/lib/libabsl_flags_internal.a
   absl::flags
   absl::log
+  /usr/local/lib/libabsl_log_internal_check_op.a
+  /usr/local/lib/libabsl_leak_check.a
 )
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
   # Xavier and Orin ... Xavier can probably be disabled before too long
@@ -256,7 +259,24 @@ add_dependencies(${PROJECT_NAME}_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catk
 target_link_libraries(${PROJECT_NAME}_node
   ${catkin_LIBRARIES}
 )
+if (0)
+set(CMAKE_PREFIX_PATH "/home/ubuntu/or-tools_x86_64_Ubuntu-22.04_cpp_v9.11.4210" ${CMAKE_PREFIX_PATH}) 
+find_package (ortools REQUIRED CONFIG)
+## Declare a C++ executable
+## With catkin_make all packages are built within a single CMake context
+## The recommended prefix ensures that target names across packages don't collide
+add_executable(ortools_test src/ortools_test.cpp)
 
+## Add cmake target dependencies of the executable
+## same as for the library above
+add_dependencies(ortools_test ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+
+## Specify libraries to link a library or executable target against
+target_link_libraries(ortools_test
+  ${catkin_LIBRARIES}
+  ortools::ortools
+)
+endif()
 if(0)
 ## Declare a C++ executable
 ## With catkin_make all packages are built within a single CMake context
@@ -274,6 +294,24 @@ target_link_libraries(${PROJECT_NAME}_test
 )
 set_target_properties(${PROJECT_NAME}_test PROPERTIES CUDA_ARCHITECTURES "86;87")
 set_property(TARGET ${PROJECT_NAME}_test PROPERTY CUDA_SEPARABLE_COMPILATION ON)
+endif()
+if(1)
+## Declare a C++ executable
+## With catkin_make all packages are built within a single CMake context
+## The recommended prefix ensures that target names across packages don't collide
+add_executable(standalone src/standalone.cpp)
+set_target_properties(standalone PROPERTIES CUDA_ARCHITECTURES "86;87")
+set_property(TARGET standalone PROPERTY CUDA_SEPARABLE_COMPILATION ON)
+
+## Add cmake target dependencies of the executable
+## same as for the library above
+add_dependencies(standalone ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+
+## Specify libraries to link a library or executable target against
+target_link_libraries(standalone
+  ${catkin_LIBRARIES}
+  ${PROJECT_NAME}
+)
 endif()
 
 #############

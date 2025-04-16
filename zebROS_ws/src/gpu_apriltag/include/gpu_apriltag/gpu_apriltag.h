@@ -27,7 +27,8 @@ public:
     void Detect(std::vector<GpuApriltagResult> &results,
                 std::vector<std::array<cv::Point2d, 4>> &rejected_margin_corners,
                 std::vector<std::array<cv::Point2d, 4>> &rejected_noconverge_corners,
-                const cv::Mat &color_image); 
+                const cv::Mat &color_image,
+                const std::set<int> &legal_tags); 
 
 private:
     std::unique_ptr<FRC971GpuApriltagDetectorImpl> impl_;

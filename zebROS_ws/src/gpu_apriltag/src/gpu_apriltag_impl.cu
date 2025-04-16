@@ -98,9 +98,10 @@ FRC971GpuApriltagDetectorImpl::~FRC971GpuApriltagDetectorImpl()
 void FRC971GpuApriltagDetectorImpl::Detect(std::vector<GpuApriltagResult> &results,
                                            std::vector<std::array<cv::Point2d, 4>> &rejected_margin_corners,
                                            std::vector<std::array<cv::Point2d, 4>> &rejected_noconverge_corners,
-                                           const cv::Mat &color_image)
+                                           const cv::Mat &color_image,
+                                           const std::set<int> &legal_tags)
 {
-    gpu_detector_.Detect(color_image.data);
+    gpu_detector_.Detect(color_image.data, legal_tags);
     image_size_ = color_image.size();
 
     const zarray_t *detections = gpu_detector_.Detections();
@@ -136,9 +137,7 @@ void FRC971GpuApriltagDetectorImpl::Detect(std::vector<GpuApriltagResult> &resul
             {
                 ROS_DEBUG_STREAM("Rejecting detection because corner is outside pixel border");
 
-                // Send rejected corner points to foxglove in red
                 rejected_margin_corners.emplace_back(MakeCornerArray(gpu_detection));
-                rejections_++;
                 continue;
             }
 
@@ -165,7 +164,6 @@ void FRC971GpuApriltagDetectorImpl::Detect(std::vector<GpuApriltagResult> &resul
 
                 // Send corner points rejected to to lack of convergence in orange
                 rejected_noconverge_corners.emplace_back(MakeCornerArray(gpu_detection));
-                rejections_++;
                 continue;
             }
             auto corner_points = MakeCornerArray(gpu_detection);
@@ -255,10 +253,6 @@ void FRC971GpuApriltagDetectorImpl::Detect(std::vector<GpuApriltagResult> &resul
             ROS_DEBUG_STREAM("Found tag number " << gpu_detection->id
                                                  << " hamming: " << gpu_detection->hamming
                                                  << " margin: " << gpu_detection->decision_margin);
-        }
-        else
-        {
-            rejections_++;
         }
     }
 }

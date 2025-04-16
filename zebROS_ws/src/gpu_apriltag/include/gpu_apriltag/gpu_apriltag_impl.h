@@ -1,6 +1,7 @@
 #ifndef GPU_APRILTAG_IMPL_INC__
 #define GPU_APRILTAG_IMPL_INC__
 #include <vector>
+#include <set>
 #include "gpu_apriltag/gpu_apriltag_result.h"
 
 #include <sensor_msgs/CameraInfo.h>
@@ -20,7 +21,8 @@ public:
     void Detect(std::vector<GpuApriltagResult> &results,
                 std::vector<std::array<cv::Point2d, 4>> &rejected_margin_corners,
                 std::vector<std::array<cv::Point2d, 4>> &rejected_noconverge_corners,
-                const cv::Mat &color_image);
+                const cv::Mat &color_image,
+                const std::set<int> &legal_tags);
 
 private:
     bool UndistortDetection(apriltag_detection_t *det) const;
@@ -36,8 +38,6 @@ private:
 
     frc971::apriltag::GpuDetector gpu_detector_;
     cv::Size image_size_;
-
-    size_t rejections_{0};
 
     double max_expected_distortion_{0.314}; // TODO - make this a config item
     double min_decision_margin_{50.};

@@ -38,11 +38,10 @@ public:
         image_transport::ImageTransport it(nh_);
         pub_debug_image_ = it.advertise("debug_image", 1);
 
-        // TODO: test this
         set_allowed_tags_service_ = nh_.advertiseService("set_allowed_tags_service", &FRC971GpuApriltagNodelet::cmd_service, this);
         // Load config for legal apriltags
         std::vector<int> _legal_tags_vec;
-        nh_.param<std::vector<int>>("legal_tags", _legal_tags_vec, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16});
+        nh_.param<std::vector<int>>("legal_tags", _legal_tags_vec, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22});
         for (int legal_tag : _legal_tags_vec)
         {
             legal_tags_.emplace(legal_tag);
@@ -50,6 +49,8 @@ public:
         }
         nh_.param<int>("min_white_black_diff", min_white_black_diff_, min_white_black_diff_);
         ROS_INFO_STREAM("Setting min_white_black_diff to " << min_white_black_diff_);
+
+        ROS_INFO_STREAM("OpenCV Info " << cv::getBuildInformation());
     }
 
     void callback(const sensor_msgs::ImageConstPtr &image, const sensor_msgs::CameraInfoConstPtr &camera_info)
@@ -95,7 +96,8 @@ public:
         detector_->Detect(results,
                           rejected_margin_corners,
                           rejected_noconverge_corners,
-                          cv_frame->image);
+                          cv_frame->image,
+                          legal_tags_);
 
         // Publish both an apriltag message and a td detection message
         // The later lets us skip using a separate node to process
