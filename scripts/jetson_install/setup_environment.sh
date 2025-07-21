@@ -461,6 +461,7 @@ rosinstall_generator \
        camera_calibration \
        controller_manager \
        control_msgs \
+       control_toolbox \
        cv_bridge \
        ecl_geometry \
        hardware_interface \
@@ -560,7 +561,9 @@ rosdep install --from-paths ./src --ignore-packages-from-source --rosdistro noet
 rosdep update
 sed -i 's/${OMPL_LIBRARIES}/\/usr\/lib\/aarch64-linux-gnu\/libompl.so/' ./src/moveit/moveit_planners_ompl/ompl_interface/CMakeLists.txt
 sudo cp -r /usr/include/ompl-1.5/ompl/ /usr/include/ompl/ 
-cd src
+cd src 
+rm -rf actionlib
+git clone -b noetic-devel https://github.com/FRC900/actionlib.git
 rm -rf realtime_tools
 git clone -b fix_non_realtime https://github.com/FRC900/realtime_tools
 cd ..
