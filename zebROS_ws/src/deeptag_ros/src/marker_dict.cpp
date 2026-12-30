@@ -1,11 +1,9 @@
 #include <algorithm>
+#include <bit>
+#include <limits>
 #include <set>
+#include <vector>
 #include "deeptag_ros/marker_dict.h"
-
-#ifdef DEBUG
-#include <iostream>
-#include <iterator>
-#endif
 
 template <size_t GRID_SIZE>
 static std::array<size_t, (GRID_SIZE + 2) * (GRID_SIZE + 2)> constexpr makeIdxListAll()
@@ -28,67 +26,15 @@ MarkerDict<GRID_SIZE, UNIT_TAG_TEMPLATE, CODEBOOK>::MarkerDict(const cv::aruco::
     for (size_t i = 0; i < m_rotationSets.size(); i++)
     {
         m_unitTagTemplate.reorderPointsWithMainIdx(fineGridPointsRotated, m_rotationSets[i], i, idxListAll);
-        m_maxIdx = std::max(m_maxIdx, *std::max_element(m_rotationSets[i].cbegin(), m_rotationSets[i].cend()));
-    }
-}
-
-// Return number of bits which are different between key and tag
-static int checkHammingDist1d(const uint64_t key, const uint64_t tag)
-{
-    uint64_t diffBits = key ^ tag;
-    int count = 0;
-    while(diffBits != 0)
-    {
-        count += diffBits & 1;
-        diffBits >>= 1;
-    }
-    return count;
-}
-
-template <size_t GRID_SIZE>
-struct MarkerBits
-{
-    explicit MarkerBits(const int mainIdx)
-        : m_mainIdx{mainIdx}
-    {
-    }
-
-    std::array<int, GRID_SIZE * GRID_SIZE> m_bits;
-    uint64_t m_binaryValue{0};
-    int m_mainIdx;
-};
-
-// Given a list of tag ID bit, expand the unknown ones into 
-// both 0 and 1 values
-template <size_t GRID_SIZE>
-void expandUnknowns(std::vector<MarkerBits<GRID_SIZE>> &bits)
-{
-    for (size_t entry = 0; entry < bits.size(); entry++)
-    {
-        for (size_t bit = 0; bit < bits[entry].m_bits.size(); bit++)
-        {
-            // For each unknown bit seen, make a copy of the
-            // MarkerBits entry.  Set the bit in the original to 0,
-            // and the bit in the copy to 1.
-            if (bits[entry].m_bits[bit] == -1)
-            {
-                bits.push_back(bits[entry]);
-                bits[entry].m_bits[bit] = 0;
-                bits.back().m_bits[bit] = 1;
-            }
-        }
+        m_maxIdx = std::max(m_maxIdx, *std::ranges::max_element(m_rotationSets[i]));
     }
 }
 
 // Take a list of tag bits (0/1 plus -1 for not identified)
 // Try to determine the decimal tag ID for that set of bits
 //
-// If # of unidentified bits > some threshold, return
-// Otherwise construct all sets of possible bits, sub-ing in values with
-// both 0 and 1 for each -1.
-// If there's an exact match, return it.
-// If not, find the ID with the lowest hamming dist to a valid ID. If that
-// is < hammingDist arg, return a match, otherwise return no match
+// Unidentified bits are left out of the comparison instead of being tried as
+// both 0 and 1, so each tag needs just one comparison per rotation
 template <size_t GRID_SIZE, class UNIT_TAG_TEMPLATE, class CODEBOOK>
 bool MarkerDict<GRID_SIZE, UNIT_TAG_TEMPLATE, CODEBOOK>::getMainIdx(int &mainIdx,
                                                                     int &decimalId,
@@ -97,112 +43,85 @@ bool MarkerDict<GRID_SIZE, UNIT_TAG_TEMPLATE, CODEBOOK>::getMainIdx(int &mainIdx
                                                                     const int hammingDist,
                                                                     const std::set<int> &validTags) const
 {
+    // Default return values to indicate no matched tag ID
     mainIdx = 0;
     decimalId = -1;
+    binaryId = 0;
 
-    size_t unknownCount = 0;
-    for (const auto &b : bits)
+    // For each possible rotation of the tag, put the bits from the detected
+    // tag in the order used by the codebook, along with a mask of the bits
+    // which were identified.
+    std::array<uint64_t, 4> values{};
+    std::array<uint64_t, 4> knownMasks{};
+    for (size_t rotation = 0; rotation < m_rotationSets.size(); rotation++)
     {
-        if (b == -1)
-        {
-            unknownCount += 1;
-        }
-    }
-    // TODO : config item
-    if (unknownCount > 6)
-    {
-        return false;
-    }
-    // For each possible rotation of the tag, extract
-    // bits from the detected tag in the correct order
-    // to make a set of marker bits. 
-    std::vector<MarkerBits<GRID_SIZE>> markerBits;
-    for (int ii = 0; ii < static_cast<int>(m_rotationSets.size()); ii++)
-    {
-        markerBits.push_back(MarkerBits<GRID_SIZE>{ii});
-        const auto &idxList = m_rotationSets[ii];
+        const auto &idxList = m_rotationSets[rotation];
         for (size_t bit = 0; bit < idxList.size(); bit++)
         {
-            markerBits.back().m_bits[bit] = bits[idxList[bit]];
-        }
-#ifdef DEBUG
-        std::cout << "markerBits[" << ii << "] = ";
-        std::copy(markerBits.back().m_bits.cbegin(), markerBits.back().m_bits.cend(), std::ostream_iterator<int>(std::cout, " "));
-        std::cout << std::endl;
-#endif
-    }
-
-    // Expand any unknown bits into a pair of 0/1 values for that bit location
-    expandUnknowns(markerBits);
-
-    // An empty set means every tag in the codebook is allowed
-    const auto isValid = [&validTags](const int id)
-    {
-        return validTags.empty() || validTags.contains(id);
-    };
-
-    // Convert the array of bits into a single uint64_t value
-    // Use this to try and find an exact match in the codebook
-    for (auto &m : markerBits)
-    {
-        uint64_t tagBinaryId = 0;
-        for (size_t bit = 0; bit < m.m_bits.size(); bit++)
-        {
-            if (m.m_bits[bit])
+            const auto value = bits[idxList[bit]];
+            if (value >= 0)
             {
-                tagBinaryId |= 1ULL << ((GRID_SIZE * GRID_SIZE) - 1 - bit);
-            }
-        }
-        m.m_binaryValue = tagBinaryId;
-#ifdef DEBUG
-        printf("tagBinaryId = %lx\n", tagBinaryId);
-#endif
-        const auto tagDecimalId = m_codebook.getDecimalId(tagBinaryId);
-        if (tagDecimalId && isValid(*tagDecimalId))
-        {
-#ifdef DEBUG
-            std::cout << " Match, mainIdx = " << m.m_mainIdx << std::endl;
-#endif
-            mainIdx = m.m_mainIdx;
-            decimalId = *tagDecimalId;
-            binaryId = tagBinaryId;
-            return true;
-        }
-    }
-
-    // If there's not an exact match, try to find the closest
-    // 1-d hamming distance match among the codebook keys
-    if (hammingDist > 0)
-    {
-        int checkCount = 0;
-        int minHammingDist = hammingDist;
-        for (const auto &k : m_codebook.getKeys())
-        {
-            // Skip before comparing so a disallowed ID can't shadow an allowed one
-            if (!isValid(*m_codebook.getDecimalId(k)))
-            {
-                continue;
-            }
-            for (const auto &m : markerBits)
-            {
-                checkCount += 1;
-                const auto dist = checkHammingDist1d(k, m.m_binaryValue);
-                if (dist < minHammingDist)
+                const uint64_t bitMask = 1ULL << (idxList.size() - 1 - bit);
+                knownMasks[rotation] |= bitMask;
+                if (value)
                 {
-                    mainIdx = m.m_mainIdx;
-                    decimalId = *(m_codebook.getDecimalId(k));
-                    binaryId = m.m_binaryValue;
-                    minHammingDist = dist;
-                    if (minHammingDist <= 1)
-                    {
-                        return true;
-                    }
+                    values[rotation] |= bitMask;
                 }
             }
         }
     }
 
-    return false;
+    // Every rotation has the same bits, so the same number of unknowns
+    const int unknownCount = static_cast<int>(GRID_SIZE * GRID_SIZE) - std::popcount(knownMasks[0]);
+    if (unknownCount > getMaxUnknownBits())
+    {
+        return false;
+    }
+
+    // Convert valid decimal IDs (if specified) to binary keys to match against marker bits
+    std::vector<uint64_t> validKeys;
+    for (const auto validTag : validTags)
+    {
+        if (const auto key = m_codebook.getBinaryId(validTag))
+        {
+            validKeys.push_back(*key);
+        }
+    }
+    const auto &keys = validTags.empty() ? m_codebook.getKeys() : validKeys;
+
+    // Find the tag and rotation with the fewest wrong bits
+    int bestDist = std::numeric_limits<int>::max();
+    uint64_t bestKey = 0;
+    int bestRotation = 0;
+    for (const auto key : keys)
+    {
+        for (size_t rotation = 0; rotation < values.size(); rotation++)
+        {
+            const int dist = std::popcount((key ^ values[rotation]) & knownMasks[rotation]);
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                bestKey = key;
+                bestRotation = static_cast<int>(rotation);
+            }
+        }
+    }
+
+    // Tags differ in at least minDistance bits. As long as 2 * wrong + unknown is less
+    // than that, no other tag or rotation can be as close as the best one.
+    // Also stay one wrong bit below what that allows. This makes no difference for 36 bit tags, but
+    // with 2 wrong bits allowed, 16h5 would find a tag in about 1/4 of all random patterns.
+    const int minDistance = m_codebook.getMinDistance();
+    const int maxWrongBits = std::min(hammingDist, std::max(0, (minDistance - 3) / 2));
+    if (keys.empty() || (bestDist > maxWrongBits) || (2 * bestDist + unknownCount >= minDistance))
+    {
+        return false;
+    }
+
+    mainIdx = bestRotation;
+    decimalId = *m_codebook.getDecimalId(bestKey);
+    binaryId = bestKey;
+    return true;
 }
 
 template <size_t GRID_SIZE, class UNIT_TAG_TEMPLATE, class CODEBOOK>

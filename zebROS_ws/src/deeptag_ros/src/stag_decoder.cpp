@@ -341,14 +341,19 @@ void STagDecoder<MARKER_DICT, GRID_SIZE>::cpuPostProcess(DecodedTag<GRID_SIZE> &
                                                     stream);
     m_timing.end("decode_matchfinegrid_" + std::to_string(batchNum));
 
+    int hammingDist = 2; // TODO - configurable, dynamic reconfig potential
+
     // If too few white keypoints are assigned to the tag, there's no way it is
     // going to decode to valid tag id.  Filter it out now
+    // Wrong and unidentified bits which the ID matching accepts might be white
     size_t minTagOnes;
     size_t maxTagOnes;
 
     m_markerDict.getMinMaxOnesCount(minTagOnes, maxTagOnes);
     const auto ones_count = std::ranges::count_if(orderedFineGridPointsIds.m_id, [](const int i) { return i == 1; });
-    if (ones_count + 2 <= minTagOnes)
+    const auto unknown_count = std::ranges::count_if(orderedFineGridPointsIds.m_id, [](const int i) { return i < 0; });
+    const auto max_ones_count = ones_count + hammingDist + std::min<std::ptrdiff_t>(unknown_count, MARKER_DICT::getMaxUnknownBits());
+    if (max_ones_count < static_cast<std::ptrdiff_t>(minTagOnes))
     {
         result.m_isValid = false;
         result.m_tagId = -1;
@@ -370,8 +375,6 @@ void STagDecoder<MARKER_DICT, GRID_SIZE>::cpuPostProcess(DecodedTag<GRID_SIZE> &
         m_timing.end("decode_updatecornersinimage_" + std::to_string(batchNum));
 
         m_timing.start("decode_getmainindex_" + std::to_string(batchNum), stream);
-
-        int hammingDist = 2; // TODO - configurable, dynamic reconfig potential
 
         // Decode tag bits into a tagID and binaryID
         // Main index is the rotation of the tag (in 90* increments), e.g. 0 is upright, 1 is 90* clockwise, etc.

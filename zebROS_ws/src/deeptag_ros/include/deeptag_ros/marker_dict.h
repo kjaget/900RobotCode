@@ -27,9 +27,16 @@ public:
     virtual ~MarkerDict() = default;
 
     const UNIT_TAG_TEMPLATE &getUnitTagTemplate(void) const { return m_unitTagTemplate; }
+    // Find the tag ID and rotation which best match a set of tag bits
+    // bits - grid of 0/1 values including the border, -1 for unidentified
+    // hammingDist - max number of identified bits which can be wrong. Families with
+    //               few bits, such as 16h5, use a lower limit
+    // validTags - only match these tag IDs. All IDs are valid if it is empty
     bool getMainIdx(int &mainIdx, int &decimalId, uint64_t &binaryId, const std::array<int, (GRID_SIZE + 2) * (GRID_SIZE + 2)> &bits, const int hammingDist, const std::set<int> &validTags) const;
 
     static constexpr size_t getGridSize(void) { return GRID_SIZE; }
+    // Tags with more unidentified bits than this are never matched
+    static constexpr int getMaxUnknownBits(void) { return 6; } // TODO : config item
     void getMinMaxOnesCount(size_t &minOnesCount, size_t &maxOnesCount) const;
 
 private:

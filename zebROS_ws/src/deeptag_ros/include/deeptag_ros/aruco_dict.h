@@ -1,6 +1,8 @@
 #ifndef ARUCO_DICT_INC__
 #define ARUCO_DICT_INC__
 
+#include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <vector>
@@ -24,6 +26,8 @@ public:
     std::optional<uint64_t> getBinaryId(const int tagDecimalId) const;
     const std::vector<uint64_t> &getKeys(void) const;
     void getMinMaxOnesCount(size_t &minOnesCount, size_t &maxOnesCount) const;
+    // Smallest number of bits which differ between any two tags, in any rotation
+    int getMinDistance(void) const;
 
 private:
     // Map from tag bitfield to decimal tag ID
@@ -35,6 +39,7 @@ private:
     int m_gridSize;
     size_t m_minOnesCount{std::numeric_limits<size_t>::max()};
     size_t m_maxOnesCount{0};
+    int m_minDistance{std::numeric_limits<int>::max()};
 };
 
 #endif

@@ -1,6 +1,26 @@
 //#include <iostream>
+#include <algorithm>
+#include <bit>
+#include <cmath>
 
 #include "deeptag_ros/aruco_dict.h"
+
+// Rotate a square grid of bits, stored row by row, by 90 degrees
+static uint64_t rotate90(const uint64_t bits, const int gridSize)
+{
+    uint64_t ret{0};
+    for (int row = 0; row < gridSize; row++)
+    {
+        for (int col = 0; col < gridSize; col++)
+        {
+            if (bits & (1ULL << (row * gridSize + col)))
+            {
+                ret |= 1ULL << (col * gridSize + gridSize - 1 - row);
+            }
+        }
+    }
+    return ret;
+}
 
 ArucoDict::ArucoDict(const cv::aruco::PREDEFINED_DICTIONARY_NAME dictType)
 {
@@ -48,6 +68,20 @@ ArucoDict::ArucoDict(const cv::aruco::PREDEFINED_DICTIONARY_NAME dictType)
         m_tagLookupDecimal[tagIdx] = tagBits;
         m_tagKeys.push_back(tagBits);
     }
+
+    for (size_t i = 0; i < m_tagKeys.size(); i++)
+    {
+        auto rotated = m_tagKeys[i];
+        for (int rotation = 0; rotation < 4; rotation++)
+        {
+            // Also compare each tag with its own rotations, but not with itself
+            for (size_t j = (rotation == 0) ? i + 1 : i; j < m_tagKeys.size(); j++)
+            {
+                m_minDistance = std::min(m_minDistance, std::popcount(rotated ^ m_tagKeys[j]));
+            }
+            rotated = rotate90(rotated, m_gridSize);
+        }
+    }
 }
 
 int ArucoDict::getGridSize(void) const
@@ -84,4 +118,9 @@ void ArucoDict::getMinMaxOnesCount(size_t &minOnesCount, size_t &maxOnesCount) c
 {
     minOnesCount = m_minOnesCount;
     maxOnesCount = m_maxOnesCount;
+}
+
+int ArucoDict::getMinDistance(void) const
+{
+    return m_minDistance;
 }
