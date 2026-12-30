@@ -21,14 +21,20 @@ public:
     virtual ~ArucoDict() = default;
     int getGridSize(void) const;
     std::optional<int> getDecimalId(const uint64_t tagBinaryId) const;
+    std::optional<uint64_t> getBinaryId(const int tagDecimalId) const;
     const std::vector<uint64_t> &getKeys(void) const;
+    void getMinMaxOnesCount(size_t &minOnesCount, size_t &maxOnesCount) const;
 
 private:
     // Map from tag bitfield to decimal tag ID
-    std::map<uint64_t, unsigned int> m_tagLookupBitmap;
-    // List of tag keys
+    std::map<uint64_t, int> m_tagLookupBitmap;
+    // Map from decimal tag ID to tag bitfield
+    std::map<int, uint64_t> m_tagLookupDecimal;
+    // List of tag keys - this is the full set of binary IDs for every valid decimal ID
     std::vector<uint64_t> m_tagKeys;
     int m_gridSize;
+    size_t m_minOnesCount{std::numeric_limits<size_t>::max()};
+    size_t m_maxOnesCount{0};
 };
 
 #endif

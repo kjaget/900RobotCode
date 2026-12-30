@@ -18,8 +18,8 @@
 #include "NvInferLegacyDims.h"           // for Dims4
 #include "NvOnnxParser.h"                // for createParser, IParser
 #include "cuda_runtime_api.h"            // for cudaStreamSynchronize, cudaG...
-#include "deeptag_ros/cuda_utils.h"                  // for cudaSafeCall
-#include "deeptag_ros/gpu_image_wrapper.h"           // for GpuImageWrapper
+#include "deeptag_ros/cuda_utils.h"      // for cudaSafeCall
+#include "deeptag_ros/gpu_image_wrapper.h"       // for GpuImageWrapper
 
 using namespace nvinfer1;
 using namespace Util;
@@ -59,9 +59,9 @@ static std::string crc32Hex(const std::vector<char> &data) {
 template<class CALIBRATOR>
 Engine<CALIBRATOR>::Engine(const Options &options)
     : m_options(options)
+    , m_timings(std::make_unique<Timings>())
 {
     cudaSafeCall(cudaStreamCreate(&m_inferenceCudaStream));
-    m_timings = std::make_unique<Timings>();
     m_timings->setEnabled(false);
 }
 
@@ -191,9 +191,9 @@ bool Engine<CALIBRATOR>::build(const std::string &modelPath, const std::string &
         int32_t inputW = inputDims.d[3];
 
         // Specify the optimization profile
-        optProfile->setDimensions(inputName, OptProfileSelector::kMIN, Dims4(1, inputC, inputH, inputW));
+        optProfile->setDimensions(inputName, OptProfileSelector::kMIN, Dims4(m_options.optBatchSize, inputC, inputH, inputW));
         optProfile->setDimensions(inputName, OptProfileSelector::kOPT, Dims4(m_options.optBatchSize, inputC, inputH, inputW));
-        optProfile->setDimensions(inputName, OptProfileSelector::kMAX, Dims4(m_options.maxBatchSize, inputC, inputH, inputW));
+        optProfile->setDimensions(inputName, OptProfileSelector::kMAX, Dims4(m_options.optBatchSize, inputC, inputH, inputW));
     }
     config->addOptimizationProfile(optProfile);
 
@@ -283,8 +283,24 @@ bool Engine<CALIBRATOR>::build(const std::string &modelPath, const std::string &
     return true;
 }
 
+template <class CALIBRATOR>
+void Engine<CALIBRATOR>::destroyCudaGraph(void)
+{
+    if (m_cudaGraphInstance)
+    {
+        cudaSafeCall(cudaGraphExecDestroy(m_cudaGraphInstance));
+        m_cudaGraphInstance = nullptr;
+    }
+    if (m_cudaGraph)
+    {
+        cudaSafeCall(cudaGraphDestroy(m_cudaGraph));
+        m_cudaGraph = nullptr;
+    }
+}
+
 template<class CALIBRATOR>
 Engine<CALIBRATOR>::~Engine() {
+    destroyCudaGraph();
     // Free the GPU memory
     for (auto & buffer : m_buffers) {
         cudaSafeCall(cudaFree(buffer));
@@ -412,6 +428,7 @@ bool Engine<CALIBRATOR>::allocateInputOutputTensors(bool &buffersResized)
           std::endl;
         m_prevTensorDims.push_back(tensorShape);
         cudaSafeCall(cudaFreeAsync(m_buffers[i], m_inferenceCudaStream));
+
         if (tensorType == TensorIOMode::kINPUT) {
             // Allocate memory for the input
             // Allocate enough to fit the max batch size (we could end up using less later)
@@ -444,7 +461,6 @@ bool Engine<CALIBRATOR>::allocateInputOutputTensors(bool &buffersResized)
 
 template <class CALIBRATOR>
 bool Engine<CALIBRATOR>::runInference(const std::vector<std::vector<GpuImageWrapper>> &inputs,
-                                      std::vector<std::vector<std::vector<float>>> &featureVectors,
                                       bool &buffersResized,
                                       const int32_t forceBatchSize)
 {
@@ -466,11 +482,11 @@ bool Engine<CALIBRATOR>::runInference(const std::vector<std::vector<GpuImageWrap
     const auto batchSize = (forceBatchSize <= 0) ? static_cast<int32_t>(inputs[0].size()) : forceBatchSize;
 
     // Ensure the batch size does not exceed the max
-    if (inputs[0].size() > static_cast<size_t>(m_options.maxBatchSize)) {
+    if (batchSize > m_options.maxBatchSize) {
         std::cout << "===== Error =====" << std::endl;
         std::cout << "The batch size is larger than the model expects!" << std::endl;
         std::cout << "Model max batch size: " << m_options.maxBatchSize << std::endl;
-        std::cout << "Batch size provided to call to runInference: " << inputs[0].size() << std::endl;
+        std::cout << "Batch size provided to call to runInference: " << batchSize << std::endl;
         return false;
     }
 
@@ -547,6 +563,7 @@ bool Engine<CALIBRATOR>::runInference(const std::vector<std::vector<GpuImageWrap
         // Call enqueueV3() once after an input shape change to update internal state.
         m_context->enqueueV3(m_inferenceCudaStream);
         cudaSafeCall(cudaStreamSynchronize(m_inferenceCudaStream));
+        destroyCudaGraph();
         cudaSafeCall(cudaStreamBeginCapture(m_inferenceCudaStream, cudaStreamCaptureModeGlobal));
         m_context->enqueueV3(m_inferenceCudaStream);
         cudaSafeCall(cudaStreamEndCapture(m_inferenceCudaStream, &m_cudaGraph));
@@ -571,32 +588,6 @@ bool Engine<CALIBRATOR>::runInference(const std::vector<std::vector<GpuImageWrap
     }
     m_timings->end("inference");
 
-#if 0
-    m_timings->start("feature_vectors_to_CPU", m_inferenceCudaStream);
-    // Copy the outputs back to CPU
-    featureVectors.clear();
-
-    for (int batch = 0; batch < batchSize; ++batch) {
-        // Batch
-        std::vector<std::vector<float>> batchOutputs{};
-        for (int32_t outputBinding = numInputs; outputBinding < m_engine->getNbBindings(); ++outputBinding) {
-            // We start at index m_inputDims.size() to account for the inputs in our m_buffers
-            std::vector<float> output;
-            auto outputLenFloat = m_outputLengthsFloat[outputBinding - numInputs];
-            output.resize(outputLenFloat);
-            // Copy the output
-            cudaSafeCall(cudaMemcpyAsync(output.data(), static_cast<char*>(m_buffers[outputBinding]) + (batch * sizeof(float) * outputLenFloat), outputLenFloat * sizeof(float), cudaMemcpyDeviceToHost, m_inferenceCudaStream));
-            batchOutputs.emplace_back(std::move(output));
-        }
-        featureVectors.emplace_back(std::move(batchOutputs));
-    }
-    m_timings->end("feature_vectors_to_CPU");
-
-    // Synchronize the cuda stream
-    m_timings->start("final_sync", m_inferenceCudaStream);
-    cudaSafeCall(cudaStreamSynchronize(m_inferenceCudaStream));
-    m_timings->end("final_sync");
-#endif
     return true;
 }
 
@@ -720,6 +711,7 @@ cv::Mat Engine<CALIBRATOR>::getDebugImage(const size_t imageIdx)
     {
         cv::Mat fin_img(outputHeight, outputWidth, CV_32FC1);
         cudaSafeCall(cudaMemcpyAsync(fin_img.data, destBuffer + imageIdx * channelStride, channelStride * sizeof(float), cudaMemcpyDeviceToHost, getCudaStream()));
+        cudaSafeCall(cudaStreamSynchronize(getCudaStream()));
         return fin_img;
     }
     else
@@ -819,12 +811,12 @@ bool Int8EntropyCalibrator2::getBatch(void **bindings, const char **names, int32
 }
 
 void const *Int8EntropyCalibrator2::readCalibrationCache(size_t &length) noexcept {
-    std::cout << "Searching for calibration cache: " << m_calibTableName << std::endl;
+    std::cout << "\tSearching for calibration cache: " << m_calibTableName << std::endl;
     m_calibCache.clear();
     std::ifstream input(m_calibTableName, std::ios::binary);
     input >> std::noskipws;
     if (m_readCache && input.good()) {
-        std::cout << "Reading calibration cache: " << m_calibTableName << std::endl;
+        std::cout << "\tReading calibration cache: " << m_calibTableName << std::endl;
         std::copy(std::istream_iterator<char>(input), std::istream_iterator<char>(), std::back_inserter(m_calibCache));
     }
     length = m_calibCache.size();
@@ -832,7 +824,7 @@ void const *Int8EntropyCalibrator2::readCalibrationCache(size_t &length) noexcep
 }
 
 void Int8EntropyCalibrator2::writeCalibrationCache(const void *ptr, std::size_t length) noexcept {
-    std::cout << "Writing calib cache: " << m_calibTableName << " Size: " << length << " bytes" << std::endl;
+    std::cout << "\tWriting calib cache: " << m_calibTableName << " Size: " << length << " bytes" << std::endl;
     std::ofstream output(m_calibTableName, std::ios::binary);
     output.write(reinterpret_cast<const char*>(ptr), length);
 }

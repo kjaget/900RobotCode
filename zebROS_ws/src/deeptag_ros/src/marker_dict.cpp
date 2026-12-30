@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <set>
 #include "deeptag_ros/marker_dict.h"
 
 #ifdef DEBUG
@@ -93,7 +94,8 @@ bool MarkerDict<GRID_SIZE, UNIT_TAG_TEMPLATE, CODEBOOK>::getMainIdx(int &mainIdx
                                                                     int &decimalId,
                                                                     uint64_t &binaryId,
                                                                     const std::array<int, (GRID_SIZE + 2) * (GRID_SIZE + 2)> &bits,
-                                                                    const int hammingDist) const
+                                                                    const int hammingDist,
+                                                                    const std::set<int> &validTags) const
 {
     mainIdx = 0;
     decimalId = -1;
@@ -133,6 +135,12 @@ bool MarkerDict<GRID_SIZE, UNIT_TAG_TEMPLATE, CODEBOOK>::getMainIdx(int &mainIdx
     // Expand any unknown bits into a pair of 0/1 values for that bit location
     expandUnknowns(markerBits);
 
+    // An empty set means every tag in the codebook is allowed
+    const auto isValid = [&validTags](const int id)
+    {
+        return validTags.empty() || validTags.contains(id);
+    };
+
     // Convert the array of bits into a single uint64_t value
     // Use this to try and find an exact match in the codebook
     for (auto &m : markerBits)
@@ -150,7 +158,7 @@ bool MarkerDict<GRID_SIZE, UNIT_TAG_TEMPLATE, CODEBOOK>::getMainIdx(int &mainIdx
         printf("tagBinaryId = %lx\n", tagBinaryId);
 #endif
         const auto tagDecimalId = m_codebook.getDecimalId(tagBinaryId);
-        if (tagDecimalId)
+        if (tagDecimalId && isValid(*tagDecimalId))
         {
 #ifdef DEBUG
             std::cout << " Match, mainIdx = " << m.m_mainIdx << std::endl;
@@ -170,6 +178,11 @@ bool MarkerDict<GRID_SIZE, UNIT_TAG_TEMPLATE, CODEBOOK>::getMainIdx(int &mainIdx
         int minHammingDist = hammingDist;
         for (const auto &k : m_codebook.getKeys())
         {
+            // Skip before comparing so a disallowed ID can't shadow an allowed one
+            if (!isValid(*m_codebook.getDecimalId(k)))
+            {
+                continue;
+            }
             for (const auto &m : markerBits)
             {
                 checkCount += 1;
@@ -190,6 +203,12 @@ bool MarkerDict<GRID_SIZE, UNIT_TAG_TEMPLATE, CODEBOOK>::getMainIdx(int &mainIdx
     }
 
     return false;
+}
+
+template <size_t GRID_SIZE, class UNIT_TAG_TEMPLATE, class CODEBOOK>
+void MarkerDict<GRID_SIZE, UNIT_TAG_TEMPLATE, CODEBOOK>::getMinMaxOnesCount(size_t &minOnesCount, size_t &maxOnesCount) const
+{
+    m_codebook.getMinMaxOnesCount(minOnesCount, maxOnesCount);
 }
 
 template class MarkerDict<4, UnitTagTemplateArucotag<4>, ArucoDict>;

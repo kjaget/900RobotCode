@@ -77,12 +77,12 @@ private:
     std::vector<std::vector<GpuImageWrapper>> m_detectInputs;
     GridPrior<NUM_TILES, USE_SCALED_IMAGE, true> m_gridPrior;
     Softmax<NUM_TILES + NUM_SCALED_IMAGES> m_gridSoftmax;
-    ConfidenceFilter<Stage1Grid<NUM_TILES + NUM_SCALED_IMAGES>, const tcb::span<const GridPriorValue> &, Stage1Predicate> m_cornerConfidenceFilter{1024};
+    ConfidenceFilter<Stage1Grid<NUM_TILES + NUM_SCALED_IMAGES>, const tcb::span<const GridPriorValue> &, Stage1Predicate> m_cornerConfidenceFilter;
     SuppressAndAverageKeypoints<Stage1Grid<NUM_TILES + NUM_SCALED_IMAGES>, Stage1GridGroup<NUM_TILES + NUM_SCALED_IMAGES>> m_gridGrouper;
 
     SSDGridPrior<NUM_TILES, USE_SCALED_IMAGE, true> m_ssdGridPrior;
     Softmax<NUM_TILES + NUM_SCALED_IMAGES> m_ssdSoftmax;
-    ConfidenceFilter<SSDTagKeypoint, const tcb::span<const SSDBoxCenterForm> &, Stage1Predicate> m_ssdConfidenceFilter{1024};
+    ConfidenceFilter<SSDTagKeypoint, const tcb::span<const SSDBoxCenterForm> &, Stage1Predicate> m_ssdConfidenceFilter;
     SuppressAndAverageKeypoints<SSDTagKeypoint, Stage1SSDGroup> m_ssdGrouper;
 
     bool m_regenCudaGraph{true};

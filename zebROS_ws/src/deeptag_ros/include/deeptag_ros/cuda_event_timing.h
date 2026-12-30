@@ -2,6 +2,7 @@
 #define CUDA_EVENT_TIMING_INC__
 #include <iosfwd>          // for ostream
 #include <map>             // for map
+#include <mutex>           // for mutex
 #include <string>          // for string
 #include <vector>          // for vector
 #include "driver_types.h"  // for cudaStream_t, CUevent_st, cudaEvent_t
@@ -56,6 +57,9 @@ public:
     friend std::ostream &operator<<(std::ostream &stream, const Timings &timings);
 
 private:
+    void endFrameUnlocked(void); // caller holds m_mutex
+
+    mutable std::mutex m_mutex;
     std::map<std::string, Timing> m_timings{};
     std::vector<std::string> m_keys_in_insert_order_{};
     bool m_enabled{true};

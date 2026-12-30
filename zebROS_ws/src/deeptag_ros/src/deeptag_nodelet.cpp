@@ -210,10 +210,11 @@ private:
             double br_y = -std::numeric_limits<double>::max();
             double tl_x =  std::numeric_limits<double>::max();
             double tl_y =  std::numeric_limits<double>::max();
+            const auto corners = r.getApriltagCorners();
             for (size_t i = 0; i < 4; i++)
             {
-                msg.corners[i].x = r.m_stage2Corners[i].x;
-                msg.corners[i].y = r.m_stage2Corners[i].y;
+                msg.corners[i].x = corners[i].x;
+                msg.corners[i].y = corners[i].y;
                 br_x = std::max(br_x, msg.corners[i].x);
                 br_y = std::max(br_y, msg.corners[i].y);
                 tl_x = std::min(tl_x, msg.corners[i].x);

@@ -113,8 +113,7 @@ public:
     virtual bool loadNetwork();
     // Run inference.
     // Input format [input][batch][GpuImageWrapper]
-    // Output format [batch][output][feature_vector]
-    bool runInference(const std::vector<std::vector<GpuImageWrapper>>& inputs, std::vector<std::vector<std::vector<float>>>& featureVectors, bool &buffersResized, const int32_t forceBatchSize = -1);
+    bool runInference(const std::vector<std::vector<GpuImageWrapper>>& inputs, bool &buffersResized, const int32_t forceBatchSize = -1);
 
     [[nodiscard]] const std::vector<nvinfer1::Dims>& getInputDims() const { return m_inputDims; };
     [[nodiscard]] const std::vector<nvinfer1::Dims>& getContextInputDims() const { return m_contextInputDims; };
@@ -166,8 +165,9 @@ private:
     std::map<std::string, size_t> m_tensorNameToBufferMap;
 
     cudaStream_t m_inferenceCudaStream;
-    cudaGraph_t m_cudaGraph;
-    cudaGraphExec_t m_cudaGraphInstance;
+    void destroyCudaGraph(void);
+    cudaGraph_t m_cudaGraph{nullptr};
+    cudaGraphExec_t m_cudaGraphInstance{nullptr};
     bool m_needNewCudaGraph{true};
     int m_lastBatchSize{0};
     bool m_useCudaGraph{false};

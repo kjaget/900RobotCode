@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <set>
 
 // stores codebook
 // stores hamming dist - maybe move to getMainIdx param?, same with max_check_count
@@ -26,9 +27,10 @@ public:
     virtual ~MarkerDict() = default;
 
     const UNIT_TAG_TEMPLATE &getUnitTagTemplate(void) const { return m_unitTagTemplate; }
-    bool getMainIdx(int &mainIdx, int &decimalId, uint64_t &binaryId, const std::array<int, (GRID_SIZE + 2) * (GRID_SIZE + 2)> &bits, const int hammingDist) const;
+    bool getMainIdx(int &mainIdx, int &decimalId, uint64_t &binaryId, const std::array<int, (GRID_SIZE + 2) * (GRID_SIZE + 2)> &bits, const int hammingDist, const std::set<int> &validTags) const;
 
     static constexpr size_t getGridSize(void) { return GRID_SIZE; }
+    void getMinMaxOnesCount(size_t &minOnesCount, size_t &maxOnesCount) const;
 
 private:
     const CODEBOOK m_codebook;

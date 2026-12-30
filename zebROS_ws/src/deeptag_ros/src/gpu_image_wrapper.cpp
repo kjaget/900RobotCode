@@ -21,6 +21,10 @@ GpuImageWrapper &GpuImageWrapper::operator=(GpuImageWrapper &&other) noexcept
 {
     if (&other != this)
     {
+        if (m_dataPtr)
+        {
+            cudaSafeCall(cudaFree(m_dataPtr));
+        }
         m_dataPtr = other.m_dataPtr;
         other.m_dataPtr = nullptr;
         m_rows = other.m_rows;

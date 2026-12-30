@@ -48,7 +48,7 @@ DeepTagImpl<NUM_TILES, USE_SCALED_IMAGE, MARKER_GRID_SIZE>::DeepTagImpl(const De
     , m_poseEstimator{cameraMatrix, distCoeffs, m_arucoMarkerDict.getUnitTagTemplate().getUnitTags(), tagRealSizeInMeter}
 {
     m_sTagDetector.initEngine(modelPath, detectOnnxModelFilename);
-    m_sTagDecoder.initEngine(modelPath, decodeOnnxModelFilename);
+    m_sTagDecoder.initEngine(modelPath, decodeOnnxModelFilename, Precision::FP16, 0.6f);
 }
 
 template <size_t NUM_TILES, bool USE_SCALED_IMAGE, size_t MARKER_GRID_SIZE>
@@ -62,7 +62,7 @@ std::vector<DeepTagResult> DeepTagImpl<NUM_TILES, USE_SCALED_IMAGE, MARKER_GRID_
     {
         rois.push_back(t.m_orderedCorners);
     }
-    const auto decodedTags = m_sTagDecoder.detectTags(m_sTagDetector.getDetectInputs(), rois);
+    const auto decodedTags = m_sTagDecoder.decodeTags(m_sTagDetector.getDetectInputs(), rois, {});
 
     getTimings().start("pose", m_sTagDetector.getCudaStream());
     std::vector<DeepTagResult> results;
@@ -74,6 +74,7 @@ std::vector<DeepTagResult> DeepTagImpl<NUM_TILES, USE_SCALED_IMAGE, MARKER_GRID_
             auto &result = results.back();
             result.m_stage1Corners = tagDetectInfo[i].m_orderedCorners;
             result.m_stage2Corners = decodedTags[i][1].m_roi;
+            result.m_mainIdx = decodedTags[i][1].m_mainIdx;
             result.m_center = cv::Point2d{tagDetectInfo[i].m_centerPos.x, tagDetectInfo[i].m_centerPos.y};
             result.m_tagId = decodedTags[i][1].m_tagId;
             result.m_centerScore = tagDetectInfo[i].m_centerScore;

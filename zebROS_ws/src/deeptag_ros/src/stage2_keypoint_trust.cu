@@ -66,25 +66,19 @@ __global__ void reduce3(float *g_odata, const Stage2Keypoint *keypoint, unsigned
     {
         g_odata[blockIdx.x] = mySum;
     }
-    cg::sync(cta);
-    // Do final sum across blocks
-    if (i == 0)
-    {
-        for (size_t i = 1; i < gridDim.x; i++)
-        {
-            g_odata[0] += g_odata[i];
-        }
-    }
 }
 
 Stage2KeypointTrust::Stage2KeypointTrust(void)
 {
-    cudaSafeCall(cudaMallocHost(&m_hResultPtr, sizeof(float)));
 }
 
 Stage2KeypointTrust::~Stage2KeypointTrust()
 {
     cudaSafeCall(cudaFreeHost(m_hResultPtr));
+    if (m_dReduceBuffer)
+    {
+        cudaSafeCall(cudaFree(m_dReduceBuffer));
+    }
 }
 
 bool Stage2KeypointTrust::check(const tcb::span<const Stage2Keypoint> &stage2Keypoints, cudaStream_t cudaStream)
@@ -95,10 +89,8 @@ bool Stage2KeypointTrust::check(const tcb::span<const Stage2Keypoint> &stage2Key
     }
     // when there is only one warp per block, we need to allocate two warps
     // worth of shared memory so that we don't index shared memory out of bounds
-    // Also handle the case where just 1 keypoint is detected - force blocks
-    // to be at least 1 in that case
     constexpr int threads = 32;
-    const int blocks = std::max(1U, iDivUp(stage2Keypoints.size() / 2, threads));
+    const int blocks = iDivUp(stage2Keypoints.size(), 2 * threads);
     if (m_dReduceBufferSize < blocks)
     {
         if (m_dReduceBuffer)
@@ -106,13 +98,20 @@ bool Stage2KeypointTrust::check(const tcb::span<const Stage2Keypoint> &stage2Key
             cudaSafeCall(cudaFreeAsync(m_dReduceBuffer, cudaStream));
         }
         cudaSafeCall(cudaMallocAsync(&m_dReduceBuffer, sizeof(float) * blocks, cudaStream));
+        cudaSafeCall(cudaFreeHost(m_hResultPtr));
+        cudaSafeCall(cudaMallocHost(&m_hResultPtr, sizeof(float) * blocks));
         m_dReduceBufferSize = blocks;
     }
     constexpr int smemSize = (threads <= 32) ? 2 * threads * sizeof(float) : threads * sizeof(float);
     // std::cout << "threads = " << threads << " blocks = " << blocks << " m_dReduceBufferSize = " << m_dReduceBufferSize << " smemSize = " << smemSize << std::endl;
     reduce3<<<blocks, threads, smemSize, cudaStream>>>(m_dReduceBuffer, stage2Keypoints.data(), stage2Keypoints.size());
     cudaSafeCall(cudaGetLastError());
-    cudaSafeCall(cudaMemcpyAsync(m_hResultPtr, m_dReduceBuffer, sizeof(float), cudaMemcpyDeviceToHost, cudaStream));
+    cudaSafeCall(cudaMemcpyAsync(m_hResultPtr, m_dReduceBuffer, sizeof(float) * blocks, cudaMemcpyDeviceToHost, cudaStream));
     cudaSafeCall(cudaStreamSynchronize(cudaStream));
-    return (*m_hResultPtr / stage2Keypoints.size()) > 0.6;
+    float sum = 0;
+    for (int i = 0; i < blocks; i++)
+    {
+        sum += m_hResultPtr[i];
+    }
+    return (sum / stage2Keypoints.size()) > 0.6;
 }

@@ -178,25 +178,25 @@ template<size_t NUM_TILES, bool USE_SCALED_IMAGE>
 void STagDetector<NUM_TILES, USE_SCALED_IMAGE>::runConfidenceFilter(const ushort2 &imgSize)
 {
     m_timing.start("grid_keypoint", m_detectEngine->getCudaStream());
+    m_cornerConfidenceFilter.withConfidence(m_cornerMinCenterScore);
     m_cornerConfidenceFilter.detect({m_gridSoftmax.getOutput().data(),
                                      m_detectEngine->getBufferByName("grid_locations_pred"),
                                      m_detectEngine->getBufferByName("grid_vals_pred")},
                                     m_gridPrior.getOutput(),
                                     0.1f, // centerVariance
                                     0.0f, // sizeVariance - not used for corners
-                                    m_cornerMinCenterScore, // min_center_score
                                     m_detectEngine->getCudaStream(),
                                     m_regenCudaGraph);
     m_timing.end("grid_keypoint");
 
     m_timing.start("ssd_keypoint", m_ssdCudaStream);
+    m_ssdConfidenceFilter.withConfidence(m_ssdMinCenterScore);
     m_ssdConfidenceFilter.detect({m_ssdSoftmax.getOutput().data(),
                                   m_detectEngine->getBufferByName("ssd_locations_pred"),
                                   m_detectEngine->getBufferByName("ssd_vals_pred")},
                                  m_ssdGridPrior.getOutput(),
                                  0.1f, // centerVariance
                                  0.2f, // sizeVariance
-                                 m_ssdMinCenterScore, // min_center_score
                                  m_ssdCudaStream,
                                  m_regenCudaGraph);
     m_timing.end("ssd_keypoint");
@@ -227,10 +227,9 @@ std::vector<TagDetectInfo> STagDetector<NUM_TILES, USE_SCALED_IMAGE>::detectTags
 {
     const auto imgSize = generateInputs(cpuImg);
 
-    std::vector<std::vector<std::vector<float>>> featureVectors;
     m_timing.start("detect_inference", m_detectEngine->getCudaStream());
     bool buffersResized = false;
-    if (!m_detectEngine->runInference(m_detectInputs, featureVectors, buffersResized, NUM_TILES + NUM_SCALED_IMAGES))
+    if (!m_detectEngine->runInference(m_detectInputs, buffersResized, NUM_TILES + NUM_SCALED_IMAGES))
     {
         throw std::runtime_error("Could not run detect inference.");
     }
@@ -382,14 +381,12 @@ template<size_t NUM_TILES, bool USE_SCALED_IMAGE>
 void STagDetector<NUM_TILES, USE_SCALED_IMAGE>::setCornerMinCenterScore(const double cornerMinCenterScore)
 {
     m_cornerMinCenterScore = std::max(cornerMinCenterScore, 0.001);
-    m_regenCudaGraph = true;
 }
 
 template<size_t NUM_TILES, bool USE_SCALED_IMAGE>
 void STagDetector<NUM_TILES, USE_SCALED_IMAGE>::setSSDMinCenterScore(const double ssdMinCenterScore)
 {
     m_ssdMinCenterScore = std::max(ssdMinCenterScore, 0.001);
-    m_regenCudaGraph = true;
 }
 
 template<size_t NUM_TILES, bool USE_SCALED_IMAGE>

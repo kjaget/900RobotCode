@@ -176,9 +176,10 @@ add_library(deeptag STATIC
     src/stage1_grid.cu
     src/stage1_grid_group.cu
     src/stage1_ssd_group.cu
-    src/stage2_corners.cu
+    src/stage2_corners.cpp
     src/stage2_keypoint.cu
     src/stage2_keypoint_group.cu
+    src/stage2_keypoint_group_trust.cpp
     src/stage2_keypoint_trust.cu
     src/suppress_and_average_keypoints.cu
     src/unit_arucotag.cpp

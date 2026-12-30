@@ -43,7 +43,7 @@ int main(void)
     uint64_t binaryId;
     int hammingDist = 4;
 
-    arucoMarkerDict.getMainIdx(mainIdx, decimalId, binaryId, tagBits, hammingDist);
+    arucoMarkerDict.getMainIdx(mainIdx, decimalId, binaryId, tagBits, hammingDist, {});
     std::cout << "mainIdx = " << mainIdx << " decimalId = " << decimalId << " binaryId = " << binaryId << std::endl;
 }
 

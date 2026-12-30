@@ -34,6 +34,7 @@ public:
                   const std::array<ushort2, NUM_TILES> &tileOffsets,
                   cudaStream_t cudaStream);
     const tcb::span<const GridPriorValue> getOutput(void) const;
+    const tcb::span<const GridPriorValue> getHostOutput(void) const;
 
     // Verify enough space is allocated for the input image h,w,stride, 
     // if so, return false
@@ -43,6 +44,7 @@ private:
     ushort2 *m_dOffsets{nullptr};
     ushort2 *m_hOffsets{nullptr};
     GridPriorValue *m_dGridPriors{nullptr};
+    GridPriorValue *m_hGridPriors{nullptr};
     ushort2 m_modelInputSize{0, 0};
     ushort2 m_imageSize{0, 0};
     uint32_t m_stride{0};

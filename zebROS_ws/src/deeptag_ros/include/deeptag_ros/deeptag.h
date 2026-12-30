@@ -35,6 +35,8 @@ struct DeepTagResult
     // Corners of tags in the input image coord space ...
     std::array<cv::Point2d, 4> m_stage1Corners{}; // detected from stage 1
     std::array<cv::Point2d, 4> m_stage2Corners{}; // detected using stage 2 refinement of tag keypoints
+    // Rotation of the tag in the image, in 90 degree clockwise steps from upright
+    int m_mainIdx{0};
     cv::Point2d m_center{}; // Center of the tag in input image coord space
     uint16_t m_tagId{std::numeric_limits<uint16_t>::max()};
     cv::Mat m_tVec;
@@ -45,6 +47,19 @@ struct DeepTagResult
     std::array<std::vector<cv::Point2d>, 2> m_keypoints{};
     std::array<std::vector<int>, 2> m_keypointIds{};
     std::array<std::vector<double>, 2> m_keypointScores{};
+
+    // m_stage2Corners is clockwise from the top left of the image, however the tag is rotated.
+    // The apriltag library, and users of its messages such as tagslam, need corners which are fixed
+    // to the tag instead: counter-clockwise from the bottom left of the upright tag.
+    std::array<cv::Point2d, 4> getApriltagCorners(void) const
+    {
+        std::array<cv::Point2d, 4> corners;
+        for (size_t i = 0; i < corners.size(); i++)
+        {
+            corners[i] = m_stage2Corners[(3 - i + m_mainIdx) % 4];
+        }
+        return corners;
+    }
 
     friend std::ostream &operator<<(std::ostream &os, const DeepTagResult &result)
     {

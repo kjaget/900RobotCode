@@ -18,21 +18,20 @@ template <uint32_t BATCH_SIZE>
 class Stage1GridGroup
 {
 public:
-    __host__ __device__ Stage1GridGroup(void);
+    __host__ Stage1GridGroup(void);
 
-    Stage1GridGroup(const Stage1GridGroup &other) = delete;
-    Stage1GridGroup(Stage1GridGroup &&other) noexcept = delete;
+    Stage1GridGroup(const Stage1GridGroup &other) = default;
+    Stage1GridGroup(Stage1GridGroup &&other) noexcept = default;
 
     Stage1GridGroup &operator=(const Stage1GridGroup &other) = delete;
     Stage1GridGroup &operator=(Stage1GridGroup &&other) noexcept = delete;
 
-    virtual __host__ __device__ ~Stage1GridGroup();
+    virtual __host__ ~Stage1GridGroup();
 
-    __device__ void reset();
-    __device__ void append(const Stage1Grid<BATCH_SIZE> &Stage1Grid);
-    __device__ void end(void);
+    __host__ void append(const Stage1Grid<BATCH_SIZE> &Stage1Grid);
+    __host__ void end(void);
 
-    __device__ __host__ void print(void) const;
+    __host__ void print(void) const;
 
     float m_score{};
     float m_score_sum{};

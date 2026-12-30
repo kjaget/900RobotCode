@@ -88,6 +88,7 @@ Timings::~Timings()
 
 void Timings::start(const std::string &name, cudaStream_t cudaStream)
 {
+    std::lock_guard<std::mutex> lock(m_mutex);
     if (m_enabled)
     {
         const auto &[it, placed] = m_timings.try_emplace(name, name);
@@ -101,6 +102,7 @@ void Timings::start(const std::string &name, cudaStream_t cudaStream)
 
 void Timings::end(const std::string &name)
 {
+    std::lock_guard<std::mutex> lock(m_mutex);
     if (m_enabled)
     {
         auto it = m_timings.find(name);
@@ -115,6 +117,12 @@ void Timings::end(const std::string &name)
 
 void Timings::endFrame(void)
 {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    endFrameUnlocked();
+}
+
+void Timings::endFrameUnlocked(void)
+{
     if (m_enabled)
     {
         for (auto &[name, timing] : m_timings)
@@ -126,15 +134,17 @@ void Timings::endFrame(void)
 
 void Timings::setEnabled(const bool enabled)
 {
+    std::lock_guard<std::mutex> lock(m_mutex);
     if (m_enabled && !enabled)
     {
-        endFrame();
+        endFrameUnlocked();
     }
     m_enabled = enabled;
 }
 
 std::ostream &operator<<(std::ostream &stream, const Timings &timings)
 {
+    std::lock_guard<std::mutex> lock(timings.m_mutex);
     for (const auto &name : timings.m_keys_in_insert_order_)
     {
         stream << timings.m_timings.at(name) << std::endl;

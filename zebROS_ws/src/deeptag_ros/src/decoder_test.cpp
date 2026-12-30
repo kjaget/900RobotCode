@@ -71,7 +71,7 @@ int main(int argc, char **argv)
     ArucoMarkerDict<MARKER_GRID_SIZE> arucoMarkerDict{cv::aruco::PREDEFINED_DICTIONARY_NAME::DICT_APRILTAG_36h11};
     ArucoSTagDecoder<MARKER_GRID_SIZE> sTagDecoder{arucoMarkerDict, cameraMatrix, distCoeffs, timings};
 
-    sTagDecoder.initEngine("/home/ubuntu/900RobotCode/zebROS_ws/src/deeptag_ros/models", "apriltag_decoder_mono.onnx");
+    sTagDecoder.initEngine("/home/ubuntu/900RobotCode/zebROS_ws/src/deeptag_ros/models", "apriltag_decoder_mono.onnx", Precision::FP16, 0.6f);
 
     const std::string inputImage = argv[1];
     auto cpuImg = cv::imread(inputImage, cv::IMREAD_GRAYSCALE);
@@ -124,9 +124,10 @@ int main(int argc, char **argv)
     rois[0][1] = cv::Point2d{.85 * 256, .15 * 256};
     rois[0][2] = cv::Point2d{.85 * 256, .85 * 256};
     rois[0][3] = cv::Point2d{.15 * 256, .85 * 256};
+    std::vector<std::array<DecodedTag<MARKER_GRID_SIZE>, 2>> decodedTags;
     for (size_t i = 0; i < 1000; i++)
     {
-        const auto decodedTags = sTagDecoder.detectTags(detectInputs, rois);
+        decodedTags = sTagDecoder.decodeTags(detectInputs, rois, {});
         for (const auto &decodedTag : decodedTags)
         {
             std::cout << "Tag " << decodedTag[1].m_tagId << std::endl;

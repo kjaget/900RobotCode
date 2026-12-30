@@ -1,3 +1,7 @@
+#ifndef __global__
+#define __global__
+#endif
+
 #include "deeptag_ros/cuda_utils.h"
 #include "deeptag_ros/grid_prior.h"
 #include <cstdio>
@@ -70,6 +74,7 @@ GridPrior<NUM_TILES, USE_SCALED_IMAGE, CLAMP>::~GridPrior()
         cudaSafeCall(cudaFreeHost(m_hOffsets));
     }
     cudaSafeCall(cudaFree(m_dGridPriors));
+    cudaSafeCall(cudaFreeHost(m_hGridPriors));
 }
 
 template <size_t NUM_TILES, bool USE_SCALED_IMAGE, bool CLAMP>
@@ -94,7 +99,9 @@ bool GridPrior<NUM_TILES, USE_SCALED_IMAGE, CLAMP>::generate(const ushort2 &mode
             cudaSafeCall(cudaMemcpyAsync(m_dOffsets, m_hOffsets, sizeof(ushort2) * NUM_TILES, cudaMemcpyHostToDevice, cudaStream));
         }
         cudaSafeCall(cudaFreeAsync(m_dGridPriors, cudaStream));
+        cudaSafeCall(cudaFreeHost(m_hGridPriors));
         cudaSafeCall(cudaMallocAsync(&m_dGridPriors, sizeof(GridPriorValue) * (modelInputSize.y / stride) * (modelInputSize.x / stride) * (NUM_TILES + NUM_SCALED_IMAGES), cudaStream));
+        cudaSafeCall(cudaMallocHost(&m_hGridPriors, sizeof(GridPriorValue) * (modelInputSize.y / stride) * (modelInputSize.x / stride) * (NUM_TILES + NUM_SCALED_IMAGES)));
         const dim3 blockDim(16, 16);
         const dim3 gridDim(iDivUp(modelInputSize.x / stride, blockDim.x), iDivUp(modelInputSize.y / stride, blockDim.y));
         generateGridPriorsKernel<NUM_TILES, USE_SCALED_IMAGE, CLAMP><<<gridDim, blockDim, 0, cudaStream>>>(m_dGridPriors,
@@ -103,6 +110,7 @@ bool GridPrior<NUM_TILES, USE_SCALED_IMAGE, CLAMP>::generate(const ushort2 &mode
                                                                                                            imageSize,
                                                                                                            m_dOffsets);
         cudaSafeCall(cudaGetLastError());
+        cudaSafeCall(cudaMemcpy(m_hGridPriors, m_dGridPriors, sizeof(GridPriorValue) * (modelInputSize.y / stride) * (modelInputSize.x / stride) * (NUM_TILES + NUM_SCALED_IMAGES), cudaMemcpyDeviceToHost));
         m_modelInputSize = modelInputSize;
         m_imageSize = imageSize;
         m_stride = stride;
@@ -115,6 +123,12 @@ template <size_t NUM_TILES, bool USE_SCALED_IMAGE, bool CLAMP>
 const tcb::span<const GridPriorValue> GridPrior<NUM_TILES, USE_SCALED_IMAGE, CLAMP>::getOutput(void) const
 {
     return tcb::span<const GridPriorValue>(m_dGridPriors, (m_modelInputSize.x / m_stride) * (m_modelInputSize.y / m_stride) * (NUM_TILES + NUM_SCALED_IMAGES));
+}
+
+template <size_t NUM_TILES, bool USE_SCALED_IMAGE, bool CLAMP>
+const tcb::span<const GridPriorValue> GridPrior<NUM_TILES, USE_SCALED_IMAGE, CLAMP>::getHostOutput(void) const
+{
+    return tcb::span<const GridPriorValue>(m_hGridPriors, (m_modelInputSize.x / m_stride) * (m_modelInputSize.y / m_stride) * (NUM_TILES + NUM_SCALED_IMAGES));
 }
 
 template class GridPrior<0, true, true>;
