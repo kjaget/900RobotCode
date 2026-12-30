@@ -2,6 +2,7 @@
 #define CANCODER_DEVICES_H_INC__
 
 #include <map>
+#include <hardware_interface/robot_hw.h>
 #include "ros_control_boilerplate/devices.h"
 
 template <bool SIM> class CANCoderDevice;

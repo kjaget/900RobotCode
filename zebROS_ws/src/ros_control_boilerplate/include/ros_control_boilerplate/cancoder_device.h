@@ -14,8 +14,10 @@ namespace hardware_interface::cancoder
 {
     class CANCoderHWState;
     class CANCoderHWCommand;
+    class CANCoderSimCommand;
     class CANCoderStateInterface;
     class CANCoderCommandInterface;
+    class CANCoderSimCommandInterface;
     class RemoteCANcoderStateInterface;
 }
 class Tracer;

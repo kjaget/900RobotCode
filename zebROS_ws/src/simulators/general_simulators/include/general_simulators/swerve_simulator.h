@@ -26,7 +26,6 @@ using newton_meters_per_ampere_t =
 
 class DCMotorModel
 {
-    // TODO make this unit aware
     public:
         DCMotorModel() = default;
 
@@ -50,7 +49,7 @@ class DCMotorModel
             , Vsupply_{Vsupply} // supply voltage
             , b_{b}
         {
-            ROS_INFO_STREAM("Initializing motor model with R=" << R_.value() << ",L=" << L_.value() << ",Kt=" << Kt_.value() << ",J=" << J.value() << ",gearing=" << gearing_ << ",Vsupply=" << Vsupply_.value());
+            ROS_INFO_STREAM("Initializing motor model with R=" << R_.value() << ",L=" << L_.value() << ",Kt=" << Kt_.value() << ",J=" << J_.value() << ",gearing=" << gearing_ << ",Vsupply=" << Vsupply_.value());
         }
 
         // Actually simulate the motor
@@ -187,7 +186,7 @@ public:
                 turn_motor_.update(x.segment(2, 2), Eigen::Vector2d(u[1], self_aligning_torque.value())), // angular acceleration, derivative of current (turn),
                 x[2]; // angular velocity of azimuth
         
-        Eigen::Vector2d y = Eigen::Vector2d(x_direction_force.value(), y_direction_force.value());
+        const auto y = Eigen::Vector2d(x_direction_force.value(), y_direction_force.value());
 
         // Print out the state vector and the output vector using ROS_INFO_STREAM
         // ROS_INFO_STREAM_THROTTLE(0.1, "x=" << x << ",xdot=" << xdot << ",u=" << u << ",y=" << y);
@@ -329,10 +328,10 @@ class SwerveSimulator : public simulator_base::Simulator
         void update(const std::string &name, const ros::Time &time, const ros::Duration &period, hardware_interface::talonfxpro::TalonFXProSimCommand *talonfxpro, const hardware_interface::talonfxpro::TalonFXProHWState *state, std::optional<hardware_interface::cancoder::CANCoderSimCommandHandle> cancoder) override
         {
             // Find which motor we have here (see if it's in the drive motors list or turn motors list and what index)
-            size_t motor_index = std::find(drive_joints_.begin(), drive_joints_.end(), name) - drive_joints_.begin();
+            size_t motor_index = std::ranges::find(drive_joints_, name) - drive_joints_.begin();
             size_t is_turn = 0;
             if (motor_index == drive_joints_.size()) {
-                motor_index = std::find(turn_joints_.begin(), turn_joints_.end(), name) - turn_joints_.begin();
+                motor_index = std::ranges::find(turn_joints_, name) - turn_joints_.begin();
                 is_turn = 1;
             }
 
@@ -358,7 +357,7 @@ class SwerveSimulator : public simulator_base::Simulator
             // ROS_INFO_STREAM("Motor " << name << " voltage: " << motor_voltage.value() << "V, read time is " << last_read_times_[motor_index * 2 + is_turn]);
 
             // If all of the times in last_read_times_ are equal, update swerve dynamics
-            if (std::adjacent_find(std::begin(last_read_times_), std::end(last_read_times_), std::not_equal_to<>()) == std::end(last_read_times_))
+            if (std::ranges::adjacent_find(last_read_times_, std::not_equal_to<>()) == std::end(last_read_times_))
             {
                 // Update the swerve dynamics
                 auto result = swerve_dynamics_.update(x, u);

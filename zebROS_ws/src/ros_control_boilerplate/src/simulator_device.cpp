@@ -41,7 +41,6 @@ SimulatorDevice::SimulatorDevice(const std::string &name, const XmlRpc::XmlRpcVa
             ROS_INFO_STREAM(name << ": Got device ID " << talon_fx_ptr->GetDeviceID() << " for joint " << joint_name);
             names_.push_back(joint_name);
         }
-        
     }
 }
 

@@ -35,9 +35,17 @@ class DefaultSimulator : public simulator_base::Simulator
                 break;
             case hardware_interface::talonfxpro::TalonMode::TorqueCurrentFOC:
                 // ROS_INFO_STREAM("DefaultSimulator update, name = " << name << ", mode = TorqueCurrentFOC");
+                if (state->getControlOutput() == 0.0)
+                {
+                    talonfxpro->setRotorVelocity(0.0);
+                }
                 break;
             case hardware_interface::talonfxpro::TalonMode::VoltageOut:
                 // ROS_INFO_STREAM("DefaultSimulator update, name = " << name << ", mode = VoltageOut");
+                if (state->getControlOutput() == 0.0)
+                {
+                    talonfxpro->setRotorVelocity(0.0);
+                }
                 break;
             case hardware_interface::talonfxpro::TalonMode::PositionDutyCycle:
             case hardware_interface::talonfxpro::TalonMode::PositionVoltage:
