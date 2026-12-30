@@ -552,6 +552,11 @@ std::vector<std::array<DecodedTag<GRID_SIZE>, 2>> STagDecoder<MARKER_DICT, GRID_
         }
     } // loop over all tags
 
+    for (auto &passes : ret)
+    {
+        keepFirstPassTag(passes);
+    }
+
     return ret;
 }
 

@@ -19,4 +19,16 @@ public:
     int m_mainIdx{0};
 };
 
+// The second pass sometimes can't read a tag which the first one could. When that happens
+// use the result of the first pass for both
+template <size_t GRID_SIZE>
+void keepFirstPassTag(std::array<DecodedTag<GRID_SIZE>, 2> &passes)
+{
+    const auto hasId = [](const DecodedTag<GRID_SIZE> &tag) { return tag.m_isValid && (tag.m_tagId >= 0); };
+    if (hasId(passes[0]) && !hasId(passes[1]))
+    {
+        passes[1] = passes[0];
+    }
+}
+
 #endif
