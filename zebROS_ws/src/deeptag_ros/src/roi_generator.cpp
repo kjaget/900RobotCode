@@ -241,6 +241,16 @@ void sortCornersInATag(std::array<int, 4> &bestIds,
 #ifdef DEBUG
     std::cout << "H = " << H << std::endl;
 #endif
+    if (H.empty())
+    {
+        // Degenerate anchors - same result as finding no matching corners below
+        bestIds.fill(-1);
+        for (size_t i = 0; i < guessPoints.size(); i++)
+        {
+            guessPoints[i] = cv::Point2d{anchors[i].x, anchors[i].y};
+        }
+        return;
+    }
     std::vector<cv::Point2d> unitCornersCand = warpPerspectivePts(H, cornersSelected);
     printPoints("inputPoints", inputPoints);
     printPoints("unitRefPoints", unitRefPoints);

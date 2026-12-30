@@ -50,11 +50,12 @@ void warpPerspectivePts(const cv::Mat &H, std::array<cv::Point2d, N> &points, co
 }
 
 template <size_t N>
-std::array<cv::Point2d, N> warpPerspectivePts(const cv::Mat &H, const std::array<cv::Point2d, N> &points, const double image_scale = 1.)
+void warpPerspectivePts(std::array<cv::Point2d, N> &ret, const cv::Mat &H, const std::array<cv::Point2d, N> &points, const double image_scale = 1.)
 {
     if (H.rows <= 0)
     {
-        return points;
+        ret = points;
+        return;
     }
     // H is CV64FC1, so these have to match and be doubles rather than floats
     cv::Mat pts(points.size(), 2, CV_64FC1);
@@ -72,16 +73,23 @@ std::array<cv::Point2d, N> warpPerspectivePts(const cv::Mat &H, const std::array
     ptsWarp(cv::Rect(0, 0, 2, ptsWarp.rows)).copyTo(pts);
     for (int i = 0; i < pts.rows; i++)
     {
-        const auto divisor = (fabs(ptsWarp.at<double>(i,2)) < 1e-20) ? 1e-20 : ptsWarp.at<double>(i, 2);
-        pts.at<double>(i, 0) /= divisor;
-        pts.at<double>(i, 1) /= divisor;
-    }
-    std::array<cv::Point2d, N> ret;
-    for (int i = 0; i < pts.rows; i++)
-    {
-        ret[i] = cv::Point2d{pts.at<double>(i, 0) / image_scale, pts.at<double>(i, 1) / image_scale};
+        const auto divisor = (fabs(ptsWarp.at<double>(i, 2)) < 1e-20) ? 1e-20 : ptsWarp.at<double>(i, 2);
+        ret[i].x = (pts.at<double>(i, 0) / divisor) / image_scale;
+        ret[i].y = (pts.at<double>(i, 1) / divisor) / image_scale;
     }
     printPoints("ret", ret);
+}
+
+template <size_t N>
+std::array<cv::Point2d, N> warpPerspectivePts(const cv::Mat &H, const std::array<cv::Point2d, N> &points, const double image_scale = 1.)
+{
+    if (H.rows <= 0)
+    {
+        return points;
+    }
+    std::array<cv::Point2d, N> ret;
+    warpPerspectivePts(ret, H, points, image_scale);
     return ret;
 }
+
 #endif

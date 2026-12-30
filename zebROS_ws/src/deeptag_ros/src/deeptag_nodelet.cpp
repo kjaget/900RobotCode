@@ -1,3 +1,4 @@
+#include <cmath>
 #include <optional>
 
 #include <ros/ros.h>
@@ -9,6 +10,7 @@
 #include <nodelet/nodelet.h>
 #include <pluginlib/class_list_macros.h>
 #include <tf2/LinearMath/Quaternion.h>
+#include <tf2/LinearMath/Vector3.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 #include <sensor_msgs/CameraInfo.h>
 #include <std_srvs/Trigger.h>
@@ -70,8 +72,13 @@ private:
             if (std::string tag_type_str;
                 nh_.getParam("tag_type", tag_type_str))
             {
-                if (tag_type_str == "16h11")
+                if (tag_type_str == "16h5")
                 {
+                    tag_type = APRILTAG_16H5;
+                }
+                else if (tag_type_str == "16h11")
+                {
+                    ROS_WARN("Tag type 16h11 is a misspelling, use 16h5");
                     tag_type = APRILTAG_16H5;
                 }
                 else if (tag_type_str == "25h9")
@@ -88,7 +95,7 @@ private:
                 }
                 else
                 {
-                    ROS_ERROR_STREAM("Unknown tag type: " << tag_type_str << " expecting 16h11, 25h9, 36h10, or 36h11");
+                    ROS_ERROR_STREAM("Unknown tag type: " << tag_type_str << " expecting 16h5, 25h9, 36h10, or 36h11");
                     return;
                 }
             }
@@ -116,20 +123,27 @@ private:
                                                   decode_onnx_model_filename); // onnx decode model filename - config item?
             double corner_min_center_score(deep_tag_->getCornerMinCenterScore());
             nh_.param("corner_min_center_score", corner_min_center_score, corner_min_center_score);
+            deep_tag_->setCornerMinCenterScore(corner_min_center_score);
             double ssd_min_center_score(deep_tag_->getSSDMinCenterScore());
             nh_.param("ssd_min_center_score", ssd_min_center_score, ssd_min_center_score);
-            double grid_grouper_sigma(deep_tag_->getGridGrouperSigma());
+            deep_tag_->setSSDMinCenterScore(ssd_min_center_score);
+            int grid_grouper_sigma(deep_tag_->getGridGrouperSigma());
             nh_.param("grid_grouper_sigma", grid_grouper_sigma, grid_grouper_sigma);
-            double ssd_grouper_sigma(deep_tag_->getSSDGrouperSigma());
+            deep_tag_->setGridGrouperSigma(grid_grouper_sigma);
+            int ssd_grouper_sigma(deep_tag_->getSSDGrouperSigma());
             nh_.param("ssd_grouper_sigma", ssd_grouper_sigma, ssd_grouper_sigma);
+            deep_tag_->setSSDGrouperSigma(ssd_grouper_sigma);
 
-            double nms_confidence_threshold;
+            double nms_confidence_threshold(deep_tag_->getNMSConfidenceThreshold());
             nh_.param("nms_confidence_threshold", nms_confidence_threshold, nms_confidence_threshold);
-            double nms_nms_threshold;
+            deep_tag_->setNMSConfidenceThreshold(nms_confidence_threshold);
+            double nms_nms_threshold(deep_tag_->getNMSNMSThreshold());
             nh_.param("nms_nms_threshold", nms_nms_threshold, nms_nms_threshold);
+            deep_tag_->setNMSNMSThreshold(nms_nms_threshold);
 
-            double min_grid_match_ratio;
+            double min_grid_match_ratio(deep_tag_->getMinGridMatchRatio());
             nh_.param("min_grid_match_ratio", min_grid_match_ratio, min_grid_match_ratio);
+            deep_tag_->setMinGridMatchRatio(min_grid_match_ratio);
 
             ddr_.registerVariable<double>("corner_min_center_score",
                                           [this]() { return deep_tag_->getCornerMinCenterScore();},
@@ -232,8 +246,16 @@ private:
             msg.position.x = r.m_tVec.at<double>(0);
             msg.position.y = r.m_tVec.at<double>(1);
             msg.position.z = r.m_tVec.at<double>(2);
-            tf2::Quaternion quaternion_tf2;
-            quaternion_tf2.setRPY(r.m_rVec.at<double>(0), r.m_rVec.at<double>(1), r.m_rVec.at<double>(2));
+            // m_rVec is a Rodrigues vector: its direction is the rotation axis and its length is the angle
+            const double rx = r.m_rVec.at<double>(0);
+            const double ry = r.m_rVec.at<double>(1);
+            const double rz = r.m_rVec.at<double>(2);
+            const double angle = std::sqrt(rx * rx + ry * ry + rz * rz);
+            tf2::Quaternion quaternion_tf2(0, 0, 0, 1);
+            if (angle >= 1e-9)
+            {
+                quaternion_tf2 = tf2::Quaternion(tf2::Vector3(rx, ry, rz) / angle, angle);
+            }
             msg.orientation = tf2::toMsg(quaternion_tf2);
         }
         pub_apriltag_poses_.publish(apriltag_pose_msg);

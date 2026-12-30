@@ -21,13 +21,16 @@ int main(void)
                                           float2{37.875, 216.97500610351562}};
     double matchRatio;
     std::array<PointsAndIDs, 36> pointsAndIds;
+    Timings timings;
     arucoMarkerDict.getUnitTagTemplate().matchFineGrid(matchRatio,
                                                        pointsAndIds,
                                                        hStage2KeypointGroup,
                                                        H,
                                                        hStage2Corners,
                                                        cameraMatrix, // cameraMatrix
-                                                       distCoeffs);  // distCoeffs
+                                                       distCoeffs, // distCoeffs
+                                                       timings,
+                                                       cudaStream_t{});
 
     const auto roiUpdated = arucoMarkerDict.getUnitTagTemplate().updateCornersInImage(pointsAndIds, stage1H, cameraMatrix, distCoeffs);
     std::array<int, 36> tagBits;

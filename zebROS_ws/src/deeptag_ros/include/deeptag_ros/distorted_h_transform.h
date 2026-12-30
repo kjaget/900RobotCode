@@ -47,7 +47,7 @@ std::array<cv::Point2d, N> fromUndistortedToCrop(const std::array<cv::Point2d, N
     return pointsInImageCV;
 }
 
-// Given the transform found by matching cptsGt (control points ground truth) to cptsInCrop
+// Given the transform found by matching cptsGt (corner points ground truth) to cptsInCrop
 // Transform kptsGt (keypoints GT) to keypoints in cropped image space
 template <size_t N1, size_t N2>
 std::array<cv::Point2d, N2> controlpointsToKeypointsInCropWithH(const std::array<cv::Point2d, N1> &cptsGt,

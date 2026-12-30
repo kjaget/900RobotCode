@@ -2,6 +2,8 @@
 #include <ctype.h>                       // for isspace
 #include <opencv2/core/hal/interface.h>  // for CV_32FC1
 #include <algorithm>                     // for remove_if, copy, shuffle
+#include <cstdint>                       // for uint32_t, uint8_t
+#include <cstdio>                        // for snprintf
 #include <filesystem>                    // for directory_iterator, begin, end
 #include <fstream>                       // for operator<<, endl, basic_ostream
 #include <iostream>                      // for cout, cerr
@@ -11,6 +13,7 @@
 #include <opencv2/imgcodecs.hpp>         // for imread
 #include <random>                        // for random_device, default_rando...
 #include <stdexcept>                     // for runtime_error, logic_error
+#include <system_error>                  // for error_code
 #include <utility>                       // for move, pair
 #include "NvInferLegacyDims.h"           // for Dims4
 #include "NvOnnxParser.h"                // for createParser, IParser
@@ -20,67 +23,6 @@
 
 using namespace nvinfer1;
 using namespace Util;
-
-#if 0 
-// Utility method for resizing an image while maintaining the aspect ratio by adding padding to smaller dimension after scaling
-// While letterbox padding normally adds padding to top & bottom, or left & right sides, this implementation only adds padding to the right or bottom side
-// This is done so that it's easier to convert detected coordinates (ex. YOLO model) back to the original reference frame.
-static cv::cuda::GpuMat resizeKeepAspectRatioPadRightBottom(const cv::cuda::GpuMat &input, size_t height, size_t width, const cv::Scalar &bgcolor = cv::Scalar(0, 0 ,0)) {
-    float r = std::min(width / (input.cols * 1.0), height / (input.rows * 1.0));
-    int unpad_w = r * input.cols;
-    int unpad_h = r * input.rows;
-    cv::cuda::GpuMat re(unpad_h, unpad_w, CV_8UC3);
-    // TODO KCJ cv::cuda::resize(input, re, re.size());
-    cv::cuda::GpuMat out(height, width, CV_8UC3, bgcolor);
-    re.copyTo(out(cv::Rect(0, 0, re.cols, re.rows)));
-    return out;
-}
-
-
-static void blobFromGpuMatsYoloCV2(const std::vector<cv::cuda::GpuMat> &batchInput, nvinfer1::Dims3 &inputDims, const std::array<float, 3> &subVals, const std::array<float, 3> &divVals, bool normalize, void* destBuffer, cudaStream_t cudaStream)
-{
-    cv::cuda::GpuMat gpu_dst(1, batchInput[0].rows * batchInput[0].cols * batchInput.size(), CV_8UC3);
-
-    // TODO:
-    // You can choose to resize by scaling, adding padding, or a combination of the two in order to maintain the aspect ratio
-    // You can use the Engine::resizeKeepAspectRatioPadRightBottom to resize to a square while maintain the aspect ratio (adds padding where necessary to achieve this).
-    //auto resized = Engine::resizeKeepAspectRatioPadRightBottom(img, inputDim.d[1], inputDim.d[2]);
-    // You could also perform a resize operation without maintaining aspect ratio with the use of padding by using the following instead:
-    //            cv::cuda::resize(img, resized, cv::Size(inputDim.d[2], inputDim.d[1])); // TRT dims are (height, width) whereas OpenCV is (width, height) 
-    for (size_t img = 0; img < batchInput.size(); img++) {
-        //cv::cuda::cvtColor(batchInput[img], batchInput[img], cv::COLOR_BGR2RGB);
-        auto resized = resizeKeepAspectRatioPadRightBottom(batchInput[img], inputDims.d[1], inputDims.d[2]);
-        // batchInput[img] = resized;
-    }
-
-    size_t width = batchInput[0].cols * batchInput[0].rows;
-    for (size_t img = 0; img < batchInput.size(); img++) {
-        std::vector<cv::cuda::GpuMat> input_channels{
-                cv::cuda::GpuMat(batchInput[0].rows, batchInput[0].cols, CV_8U, &(gpu_dst.ptr()[0 + width * 3 * img])),
-                cv::cuda::GpuMat(batchInput[0].rows, batchInput[0].cols, CV_8U, &(gpu_dst.ptr()[width + width * 3 * img])),
-                cv::cuda::GpuMat(batchInput[0].rows, batchInput[0].cols, CV_8U, &(gpu_dst.ptr()[width * 2 + width * 3 * img]))
-        };
-        //cv::cuda::split(batchInput[img], input_channels);  // HWC -> CHW
-    }
-
-    cv::cuda::GpuMat mfloat;
-    if (normalize) {
-        // [0.f, 1.f]
-        gpu_dst.convertTo(mfloat, CV_32FC3, 1.f / 255.f);
-    } else {
-        // [0.f, 255.f]
-        gpu_dst.convertTo(mfloat, CV_32FC3);
-    }
-
-    // Apply scaling and mean subtraction
-    //cv::cuda::subtract(mfloat, cv::Scalar(subVals[0], subVals[1], subVals[2]), mfloat, cv::noArray(), -1);
-    //cv::cuda::divide(mfloat, cv::Scalar(divVals[0], divVals[1], divVals[2]), mfloat, 1, -1);
-
-    cudaSafeCall(cudaMemcpyAsync(destBuffer, mfloat.ptr<void>(),
-                                        mfloat.cols * mfloat.rows * mfloat.channels() * sizeof(float),
-                                        cudaMemcpyDeviceToDevice, cudaStream));
-}
-#endif
 
 std::vector<std::string> Util::getFilesInDirectory(const std::string& dirPath) {
     std::vector<std::string> filepaths;
@@ -100,6 +42,20 @@ void Logger::log(Severity severity, const char *msg) noexcept {
     }
 }
 
+// Same CRC-32 as Python's zlib.crc32, which create_engine.sh uses to write the .onnxcrc files
+static std::string crc32Hex(const std::vector<char> &data) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (const char byte : data) {
+        crc ^= static_cast<uint8_t>(byte);
+        for (int bit = 0; bit < 8; ++bit) {
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+        }
+    }
+    char hex[9];
+    std::snprintf(hex, sizeof(hex), "%08x", crc ^ 0xFFFFFFFFu);
+    return hex;
+}
+
 template<class CALIBRATOR>
 Engine<CALIBRATOR>::Engine(const Options &options)
     : m_options(options)
@@ -116,22 +72,45 @@ bool Engine<CALIBRATOR>::build(const std::string &modelPath, const std::string &
     m_engineName = serializeEngineOptions(m_options, modelPath, onnxModelFilename);
     std::cout << "Searching for engine file with name: " << m_engineName << std::endl;
 
+    const std::string onnxModelPath = modelPath + "/" + onnxModelFilename;
+    // CRC of the ONNX file the engine was built from, to catch a model retrained under the same name
+    const std::string crcPath = m_engineName + ".onnxcrc";
+
     if (doesFileExist(m_engineName)) {
-        std::cout << "Engine found, not regenerating..." << std::endl;
-        return true;
+        // Robots may ship only the engines, so no ONNX file isn't an error
+        std::ifstream onnxFile(onnxModelPath, std::ios::binary);
+        if (!onnxFile) {
+            std::cout << "\tEngine found, could not check it against " << onnxModelPath << ", not regenerating..." << std::endl;
+            return true;
+        }
+        std::ifstream crcFile(crcPath, std::ios::binary);
+        std::string engineCrc;
+        if (!(crcFile >> engineCrc)) {
+            std::cerr << "\tWarning: cannot check engine " << m_engineName << " against " << onnxModelPath
+                      << " (no " << crcPath << "). If the model has changed, delete the engine or rerun create_engine.sh" << std::endl;
+            return true;
+        }
+        const std::vector<char> onnxData{std::istreambuf_iterator<char>(onnxFile), std::istreambuf_iterator<char>()};
+        const auto onnxCrc = crc32Hex(onnxData);
+        if (engineCrc == onnxCrc) {
+            std::cout << "\tEngine found, not regenerating..." << std::endl;
+            return true;
+        }
+        std::cout << "\tEngine " << m_engineName << " is stale: built from ONNX CRC " << engineCrc
+                  << ", current ONNX CRC is " << onnxCrc << ". Regenerating..." << std::endl;
     }
 
-    const std::string onnxModelPath = modelPath + "/" + onnxModelFilename;
     if (!doesFileExist(onnxModelPath)) {
         throw std::runtime_error("Could not find model at path: " + onnxModelPath);
     }
 
-    // Was not able to find the engine file, generate...
-    std::cout << "Engine not found, generating. This could take a while..." << std::endl;
+    // Engine file is missing or stale, generate...
+    std::cout << "Generating engine. This could take a while..." << std::endl;
 
     // Create our engine builder.
     auto builder = std::unique_ptr<nvinfer1::IBuilder>(nvinfer1::createInferBuilder(m_logger));
     if (!builder) {
+        std::cout << "Could not create builder" << std::endl;
         return false;
     }
 
@@ -140,12 +119,14 @@ bool Engine<CALIBRATOR>::build(const std::string &modelPath, const std::string &
     auto explicitBatch = 1U << static_cast<uint32_t>(NetworkDefinitionCreationFlag::kEXPLICIT_BATCH);
     auto network = std::unique_ptr<nvinfer1::INetworkDefinition>(builder->createNetworkV2(explicitBatch));
     if (!network) {
+        std::cout << "Could not create network" << std::endl;
         return false;
     }
 
     // Create a parser for reading the onnx file.
     auto parser = std::unique_ptr<nvonnxparser::IParser>(nvonnxparser::createParser(*network, m_logger));
     if (!parser) {
+        std::cout << "Could not create parser" << std::endl;
         return false;
     }
 
@@ -161,7 +142,8 @@ bool Engine<CALIBRATOR>::build(const std::string &modelPath, const std::string &
     }
 
     // Parse the buffer we read into memory.
-    if (!parser->parse(buffer.data(), buffer.size())) {
+    if (!parser->parse(buffer.data(), buffer.size())) { 
+        std::cout << "Error parsing onnx file" << std::endl;
         return false;
     }
 
@@ -179,9 +161,9 @@ bool Engine<CALIBRATOR>::build(const std::string &modelPath, const std::string &
 
     // Check to see if the model supports dynamic batch size or not
     if (input0Batch == -1) {
-        std::cout << "Model supports dynamic batch size" << std::endl;
+        std::cout << "\tModel supports dynamic batch size" << std::endl;
     } else if (input0Batch == 1) {
-        std::cout << "Model only supports fixed batch size of 1" << std::endl;
+        std::cout << "\tModel only supports fixed batch size of 1" << std::endl;
         // If the model supports a fixed batch size, ensure that the maxBatchSize and optBatchSize were set correctly.
         if (m_options.optBatchSize != input0Batch || m_options.maxBatchSize != input0Batch) {
             throw std::runtime_error("Error, model only supports a fixed batch size of 1. Must set Options.optBatchSize and Options.maxBatchSize to 1");
@@ -193,6 +175,7 @@ bool Engine<CALIBRATOR>::build(const std::string &modelPath, const std::string &
 
     auto config = std::unique_ptr<nvinfer1::IBuilderConfig>(builder->createBuilderConfig());
     if (!config) {
+        std::cout << "Could not create builder config" << std::endl;
         return false;
     }
 
@@ -207,7 +190,7 @@ bool Engine<CALIBRATOR>::build(const std::string &modelPath, const std::string &
         int32_t inputH = inputDims.d[2];
         int32_t inputW = inputDims.d[3];
 
-        // Specify the optimization profile`
+        // Specify the optimization profile
         optProfile->setDimensions(inputName, OptProfileSelector::kMIN, Dims4(1, inputC, inputH, inputW));
         optProfile->setDimensions(inputName, OptProfileSelector::kOPT, Dims4(m_options.optBatchSize, inputC, inputH, inputW));
         optProfile->setDimensions(inputName, OptProfileSelector::kMAX, Dims4(m_options.maxBatchSize, inputC, inputH, inputW));
@@ -259,14 +242,42 @@ bool Engine<CALIBRATOR>::build(const std::string &modelPath, const std::string &
     // Doing so will provide you with more information on why exactly it is failing.
     std::unique_ptr<IHostMemory> plan{builder->buildSerializedNetwork(*network, *config)};
     if (!plan) {
+        std::cout << "Error building serialzed network" << std::endl;
         return false;
     }
 
     // Write the engine to disk
+    // Either name may be a symlink to a file other names share, so remove rather than write through it
+    std::error_code error;
+    std::filesystem::remove(m_engineName, error);
+    if (!error) {
+        std::filesystem::remove(crcPath, error);
+    }
+    if (error) {
+        std::cerr << "Error, could not replace engine " << m_engineName << ": " << error.message() << std::endl;
+        cudaSafeCall(cudaStreamDestroy(profileStream));
+        return false;
+    }
+
     std::ofstream outfile(m_engineName, std::ofstream::binary);
     outfile.write(reinterpret_cast<const char*>(plan->data()), plan->size());
+    outfile.close();
+    if (!outfile) {
+        std::cerr << "Error writing engine to " << m_engineName << std::endl;
+        std::filesystem::remove(m_engineName, error);
+        cudaSafeCall(cudaStreamDestroy(profileStream));
+        return false;
+    }
 
-    std::cout << "Success, saved engine to " << m_engineName << std::endl;
+    std::ofstream crcFile(crcPath, std::ofstream::binary);
+    crcFile << crc32Hex(buffer) << std::endl;
+    crcFile.close();
+    if (!crcFile) {
+        std::cerr << "Warning: could not write " << crcPath << std::endl;
+        std::filesystem::remove(crcPath, error);
+    }
+
+    std::cout << "\tSuccess, saved engine to " << m_engineName << std::endl;
 
     cudaSafeCall(cudaStreamDestroy(profileStream));
     return true;
@@ -330,7 +341,7 @@ bool Engine<CALIBRATOR>::loadNetwork() {
         const auto tensorName = m_engine->getIOTensorName(i);
         const auto tensorType = m_engine->getTensorIOMode(tensorName);
         const auto tensorShape = m_engine->getTensorShape(tensorName);
-        std::cout << "tensorName = " << tensorName << " tensorShape = " << tensorShape.d[0] << ", " << tensorShape.d[1] << ", " << tensorShape.d[2] << ", " << tensorShape.d[3] << std::endl;
+        std::cout << "\ttensorName = " << tensorName << " tensorShape = " << tensorShape.d[0] << ", " << tensorShape.d[1] << ", " << tensorShape.d[2] << ", " << tensorShape.d[3] << std::endl;
         if (tensorType == TensorIOMode::kINPUT) {
             m_inputDims.push_back(tensorShape);
             m_inputTensorNames.emplace_back(tensorName);

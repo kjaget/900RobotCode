@@ -11,6 +11,8 @@
 #include "deeptag_ros/span.hpp"
 #include "vector_types.h"
 
+#include "deeptag_ros/cuda_event_timing.h"
+
 //#define DEBUG
 #ifdef DEBUG
 #include <iostream>
@@ -120,7 +122,9 @@ public:
                        const cv::Mat &H,
                        const tcb::span<const float2> &stage2PredCorners,
                        const cv::Mat &cameraMatrix,
-                       const cv::Mat &distCoeffs) const;
+                       const cv::Mat &distCoeffs,
+                       Timings &timings,
+                       cudaStream_t timing_stream) const;
 
     std::array<cv::Point2d, 4> updateCornersInImage(const PointsAndIDs<GRID_SIZE + 2> &orderedPoints,
                                                     const cv::Mat &HCrop,

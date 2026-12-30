@@ -231,7 +231,9 @@ std::vector<std::array<DecodedTag<GRID_SIZE>, 2>> STagDecoder<MARKER_DICT, GRID_
                                                                     m_decodeEngine->getH(ii),
                                                                     stage2Corners[retIdx],
                                                                     m_cameraMatrix, // cameraMatrix
-                                                                    m_distCoeffs);  // distCoeffs
+                                                                    m_distCoeffs, // distCoeffs
+                                                                    m_timing,
+                                                                    m_decodeEngine->getCudaStream());
                     m_timing.end("stage2_matchfinegrid");
 
 #ifdef DEBUG

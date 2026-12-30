@@ -2,6 +2,10 @@
 
 std::vector<cv::Point2d> warpPerspectivePts(const cv::Mat &H, const std::vector<cv::Point2d> &points, const double image_scale)
 {
+    if (H.rows <= 0)
+    {
+        return points;
+    }
     // H is CV64FC1, so these have to match and be doubles rather than floats
     cv::Mat pts(points.size(), 2, CV_64FC1);
     cv::Mat ptsHom(points.size(), 3, CV_64FC1);
@@ -26,7 +30,7 @@ std::vector<cv::Point2d> warpPerspectivePts(const cv::Mat &H, const std::vector<
     ptsWarp(cv::Rect(0, 0, 2, ptsWarp.rows)).copyTo(pts);
     for (int i = 0; i < pts.rows; i++)
     {
-        const auto divisor = std::max(1.e-20, ptsWarp.at<double>(i, 2));
+        const auto divisor = (fabs(ptsWarp.at<double>(i, 2)) < 1e-20) ? 1e-20 : ptsWarp.at<double>(i, 2);
         pts.at<double>(i, 0) /= divisor;
         pts.at<double>(i, 1) /= divisor;
     }

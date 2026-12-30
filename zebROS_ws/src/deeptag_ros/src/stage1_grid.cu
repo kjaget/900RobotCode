@@ -34,7 +34,7 @@ __device__ void Stage1Grid<BATCH_SIZE>::cornerDirectionIndexFromConfidenceIndex(
 
     for (uint32_t i = 0; i < 4; i++)
     {
-        indexes[i] = 2 * batchCount * batchNum + i * batchCount + offsetInBatch;
+        indexes[i] = 4 * batchCount * batchNum + i * batchCount + offsetInBatch;
     }
 }
 

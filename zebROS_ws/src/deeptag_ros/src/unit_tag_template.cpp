@@ -19,7 +19,9 @@ PointsAndIDs<FINE_GRID_SIZE> iterativeMatchAndWarp(const tcb::span<const Stage2K
                                                    const std::array<double, 6> &distCoeffs,
                                                    const cv::Mat &H,
                                                    const std::vector<cv::Mat> &HListForCtpsInCrop,
-                                                   const size_t maxWarpTry);
+                                                   const size_t maxWarpTry,
+                                                   Timings &timings,
+                                                   cudaStream_t timing_stream);
 
 template <size_t FINE_GRID_SIZE>
 static void checkMatchRatio(double &matchRatio,
@@ -41,10 +43,12 @@ void UnitTagTemplate<GRID_SIZE, UNIT_TAG_CLASS, IS_NEED_MAIN_IDX, STEP_ELEM_NUM,
                                                                                                                const cv::Mat &H,
                                                                                                                const tcb::span<const float2> &stage2PredCorners,
                                                                                                                const cv::Mat &cameraMatrix,
-                                                                                                               const cv::Mat &distCoeffs) const
+                                                                                                               const cv::Mat &distCoeffs,
+                                                                                                               Timings &timings,
+                                                                                                               cudaStream_t timing_stream) const
 {
     // Make sure there are actually predictions to work with.
-    if (unorderedPoints.size() == 0)
+    if (unorderedPoints.empty())
     {
         return;
     }
@@ -82,7 +86,9 @@ void UnitTagTemplate<GRID_SIZE, UNIT_TAG_CLASS, IS_NEED_MAIN_IDX, STEP_ELEM_NUM,
                                                               distCoeffs,
                                                               H,
                                                               H_list,
-                                                              maxWarpTry);
+                                                              maxWarpTry,
+                                                              timings,
+                                                              timing_stream);
     double matchRatio;
     int count;
     int totalCount;
@@ -115,13 +121,29 @@ std::array<cv::Point2d, 4> UnitTagTemplate<GRID_SIZE, UNIT_TAG_CLASS, IS_NEED_MA
     return warpPerspectivePts(HCrop.inv(), cornersInCropUpdated);
 }
 
-// Try to match detected points in kptsWithIds to the candidate spots
+// Try to match detected points in kptsWithIds to the candidate ground truth points
 // calculated using the given FINE_GRID_SIZE.
 // In this context, the FINE_GRID_SIZE is the tag grid size + 2, adding
 // a top/bottom or left/right border in each dimesion
 // The status of the match is reported in matchFlagsCand and matchIds. 
 // Additionally, attempt to find a H transform between the matched detected points and
 // their corresponding ground truth locations that minimizes the error between the two
+//
+// in : 
+// kptsCand -> candidate ground truth points in the image (centers of the grid cells)
+// kptsWithIds -> detected points in the image
+// maxMatchDist -> maximum distance between a detected point and a candidate ground truth point
+//                   should be somewhere around 1/2 the distance between candidate ground truth points
+// H - homography transform to translate between the centroids of the candidate ground truth points and detected points
+//     used for an initial guess on the homography transform to warp the detected points to the ground truth points
+//     subsequent iterations use the HNew returned from a previous iteration
+//     TODO - maybe move this out of this function into the calling function, since every iteration other than the
+//            first just passes in eye()?
+
+// out:
+// HNew -> homography transform to warp detected points to ground truth points
+// matchFlagsCand[index of ground truth keypoint] -> true if that ground truth location has been matched to a detected point
+// matchId[index of ground truth keypoint] -> index into kptsWithIds for detection matched to that ground truth location
 template <size_t FINE_GRID_SIZE>
 static void matchAndWarp(cv::Mat &HNew,
                          std::array<bool, FINE_GRID_SIZE * FINE_GRID_SIZE> &matchFlagsCand,
@@ -130,8 +152,11 @@ static void matchAndWarp(cv::Mat &HNew,
                          const std::array<cv::Point2d, FINE_GRID_SIZE * FINE_GRID_SIZE> &kptsCand,
                          const tcb::span<const Stage2KeypointGroup> &kptsWithIds,
                          const double maxMatchDist,
-                         cv::Mat H)
+                         cv::Mat H,
+                         Timings &timings,
+                         cudaStream_t timing_stream)
 {
+    // ScopedEventTiming t(timings, "matchAndWarp", timing_stream);
 #ifdef DEBUG
     std::cout << "================================================================================" << std::endl;
     std::cout << "matchAndWarp" << std::endl;
@@ -151,14 +176,19 @@ static void matchAndWarp(cv::Mat &HNew,
         H = cv::Mat::eye(3, 3, CV_64FC1);
     }
 
+    // timings.start("matchAndWarp_loop", timing_stream);
+    // Initialize match results
     std::ranges::fill(matchFlagsCand, false);
-    std::vector<bool> matchFlags(kptsWithIds.size(), false);
+    std::vector<bool> matchFlags(kptsWithIds.size(), false); // List of detections already matched to a candidate ground truth point
     std::ranges::fill(matchIds, -1);
 
-    const auto kptsCandWarp = warpPerspectivePts(H, kptsCand);
-    printPoints("kptsCandWarp", kptsCandWarp);
+    // List of distances between candidate ground truth points and assigned detected points
     std::vector<double> distList;
 
+    // Warp the candidate ground truth points to the current best
+    // guess of the homography transform
+    std::array<cv::Point2d, FINE_GRID_SIZE * FINE_GRID_SIZE> kptsCandWarp; // TODO : member var
+    warpPerspectivePts(kptsCandWarp, H, kptsCand);
     for (size_t ii = 0; ii < kptsCandWarp.size(); ii++)
     {
         // If this ground truth candidate location already has a detected point assigned
@@ -190,13 +220,15 @@ static void matchAndWarp(cv::Mat &HNew,
             {
                 matchFlagsCand[ii] = true;
                 matchFlags[jj] = true;
-                matchIds[ii] = jj;
+                matchIds[ii] = static_cast<int>(jj);
                 distList.push_back(dist);
                 break;
             }
         }
     }
+    // timings.end("matchAndWarp_loop");
 
+    // timings.start("matchAndWarp_H", timing_stream);
     // Create vectors of matches between candidate GT points and detected points
     // to use for computing a tranform to warp the detected points to ground truth
     std::vector<cv::Point2d> matchedKpts;
@@ -212,6 +244,7 @@ static void matchAndWarp(cv::Mat &HNew,
     printPoints("matchedKpts", matchedKpts);
     printPoints("matchedKptsCand", matchedKptsCand);
 
+    // If there are not enough points matched, don't update the Homography transform
     if ((matchedKpts.size() < 4) || (matchedKptsCand.size() < 4))
     {
         HNew = cv::Mat();
@@ -220,7 +253,8 @@ static void matchAndWarp(cv::Mat &HNew,
     else
     {
         const auto HEst = cv::findHomography(matchedKptsCand, matchedKpts);
-        HNew = HEst * H;
+        // Degenerate input (e.g. collinear points) gives an empty HEst, which can't be multiplied
+        HNew = HEst.empty() ? cv::Mat() : cv::Mat(HEst * H);
 #ifdef DEBUG
         std::cout << "HEst =  " << HEst << std::endl;
         std::cout << "HNew =  " << HNew << std::endl;
@@ -234,19 +268,24 @@ static void matchAndWarp(cv::Mat &HNew,
     {
         meanDist = 1e20;
     }
+    // timings.end("matchAndWarp_H");
 }
 
 template <size_t FINE_GRID_SIZE>
-PointsAndIDs<FINE_GRID_SIZE> iterativeMatchAndWarp(const tcb::span<const Stage2KeypointGroup> &stage2KeypointGroups,              // keypoints in crop
-                                                   const std::array<cv::Point2d, FINE_GRID_SIZE * FINE_GRID_SIZE> &orderedKptsGt, // unit points
-                                                   const std::array<cv::Point2d, 4> &cptsGt,                                      // unit corners
-                                                   const std::array<cv::Point2d, 4> &cptsInCrop,                                  // ordered corners in crop
+PointsAndIDs<FINE_GRID_SIZE> iterativeMatchAndWarp(const tcb::span<const Stage2KeypointGroup> &stage2KeypointGroups,              // keypoints in detection
+                                                   const std::array<cv::Point2d, FINE_GRID_SIZE * FINE_GRID_SIZE> &orderedKptsGt, // unit points ground truth
+                                                   const std::array<cv::Point2d, 4> &cptsGt,                                      // unit corners ground truth
+                                                   const std::array<cv::Point2d, 4> &cptsInCrop,                                  // ordered corners in detection
                                                    const cv::Mat &cameraMatrix,
                                                    const cv::Mat &distCoeffs,
                                                    const cv::Mat &H,
-                                                   const std::vector<cv::Mat> &HListForCtpsInCrop,
-                                                   const size_t maxWarpTry)
+                                                   const std::vector<cv::Mat> &HListForCtpsInCrop,                                // Note, this is always eye(3, 3)
+                                                   const size_t maxWarpTry,
+                                                   Timings &timings,
+                                                   cudaStream_t timing_stream)
 {
+    // ScopedEventTiming t(timings, "iterativeMatchAndWarp", timing_stream);
+    
 #ifdef DEBUG
     std::cout << "iterativeMatchAndWarp" << std::endl;
     std::cout << "kptsInCrop = " << std::endl;
@@ -279,8 +318,11 @@ PointsAndIDs<FINE_GRID_SIZE> iterativeMatchAndWarp(const tcb::span<const Stage2K
 
     for (const auto &HInit : HListForCtpsInCrop)
     {
-        const auto cptsInCropUpdated = warpPerspectivePts(HInit, cptsInCrop);
+        // timings.start("iterativeMatchAndWarp_initial_warp", timing_stream);
+        std::array<cv::Point2d, 4> cptsInCropUpdated; // TODO : member var
+        warpPerspectivePts(cptsInCropUpdated, HInit, cptsInCrop);
         const auto kptsCand = controlpointsToKeypointsInCropWithH(cptsGt, cptsInCropUpdated, orderedKptsGt, cameraMatrix, distCoeffs, H);
+        // timings.end("iterativeMatchAndWarp_initial_warp");
 
         // Initialize max match dist to 1/2 distance between ground truth points
         maxMatchDist = hypot(kptsCand[0].x - kptsCand[1].x, kptsCand[0].y - kptsCand[1].y) / 2.;
@@ -314,7 +356,7 @@ PointsAndIDs<FINE_GRID_SIZE> iterativeMatchAndWarp(const tcb::span<const Stage2K
         HTranslate.at<double>(0,2) = kptsMean.x - kptsCandMean.x;
         HTranslate.at<double>(1,2) = kptsMean.y - kptsCandMean.y;
 
-        matchAndWarp<FINE_GRID_SIZE>(HNew, matchFlagsCand, matchIds, meanDist, kptsCand, stage2KeypointGroups, maxMatchDist, HTranslate);
+        matchAndWarp<FINE_GRID_SIZE>(HNew, matchFlagsCand, matchIds, meanDist, kptsCand, stage2KeypointGroups, maxMatchDist, HTranslate, timings, timing_stream);
 
         matchedNum = std::accumulate(matchFlagsCand.cbegin(), matchFlagsCand.cend(), static_cast<size_t>(0));
 #ifdef DEBUG
@@ -361,15 +403,13 @@ PointsAndIDs<FINE_GRID_SIZE> iterativeMatchAndWarp(const tcb::span<const Stage2K
     {
         for (size_t i = 0; i < maxWarpTry; i++)
         {
+            // timings.start("iterativeMatchAndWarp_loop_warp", timing_stream);
             const auto cptsInCropUpdated = warpPerspectivePts(HCurr, cptsInCrop);
             const auto kptsCand = controlpointsToKeypointsInCropWithH(cptsGt, cptsInCropUpdated, orderedKptsGt, cameraMatrix, distCoeffs, H);
-            // TODO : this can't happen, given kptsCand is a std::array?
-            if (kptsCand.size() == 0)
-            {
-                break;
-            }
+            // timings.end("iterativeMatchAndWarp_loop_warp");
+
             double newMeanDist;
-            matchAndWarp<FINE_GRID_SIZE>(HNew, matchFlagsCand, matchIds, newMeanDist, kptsCand, stage2KeypointGroups, maxMatchDist, cv::Mat::eye(3, 3, CV_64FC1));
+            matchAndWarp<FINE_GRID_SIZE>(HNew, matchFlagsCand, matchIds, newMeanDist, kptsCand, stage2KeypointGroups, maxMatchDist, cv::Mat::eye(3, 3, CV_64FC1), timings, timing_stream);
             //std::cout << "  HNew = " << HNew << std::endl;
             const auto newMatchedNum = std::accumulate(matchFlagsCand.cbegin(), matchFlagsCand.cend(), static_cast<size_t>(0));
 #ifdef DEBUG
@@ -380,14 +420,14 @@ PointsAndIDs<FINE_GRID_SIZE> iterativeMatchAndWarp(const tcb::span<const Stage2K
             if (((newMatchedNum < matchedNum) && (i > 0)) || HNew.empty())
             {
 #ifdef DEBUG
-                std::cout << "condition 1 exit" << std::endl;
+                std::cout << "condition 1 exit after iteration " << i << std::endl;
 #endif
                 break;
             }
             else if ((newMatchedNum == matchedNum) && (meanDist <= newMeanDist))
             {
 #ifdef DEBUG
-                std::cout << "condition 2 exit" << std::endl;
+                std::cout << "condition 2 exit after iteration " << i << std::endl;
 #endif
                 break;
             }
@@ -402,12 +442,12 @@ PointsAndIDs<FINE_GRID_SIZE> iterativeMatchAndWarp(const tcb::span<const Stage2K
             // this time through, quit
             if ((newMatchedNum > (matchFlagsCand.size() - 3)) && (newMatchedNum == matchedNum))
             {
-                std::cout << "condition 2 exit" << std::endl;
+                std::cout << "condition 3 exit at iteration " << i << std::endl;
                 break;
             }
             if (newMatchedNum == orderedKptsGt.size())
             {
-                std::cout << "condition 3 exit" << std::endl;
+                std::cout << "condition 4 exit at iteration " << i << std::endl;
                 break;
             }
 #endif
@@ -461,8 +501,8 @@ template <size_t FINE_GRID_SIZE>
 static void checkMatchRatio(double &matchRatio,
                             int &count,
                             int &totalCount,
-                            PointsAndIDs<FINE_GRID_SIZE> &orderedPoints,
-                            const int unorderedPointsNum)
+                            const PointsAndIDs<FINE_GRID_SIZE> &orderedPoints,
+                            [[maybe_unused]] const int unorderedPointsNum)
 {
     count = 0;
     for (const auto &id: orderedPoints.m_id)
