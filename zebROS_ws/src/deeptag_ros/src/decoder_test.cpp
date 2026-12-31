@@ -68,6 +68,7 @@ int main(int argc, char **argv)
     const auto cameraMatrix = (cv::Mat_<double>(3, 3) << 128., 0.0, 128., 0.0, 128., 128., 0.0, 0.0, 1.0);
     const auto distCoeffs = (cv::Mat_<double>(1, 8) << 0, 0, 0, 0, 0, 0, 0, 0);
     Timings timings{};
+    timings.setEnabled(true);
     ArucoMarkerDict<MARKER_GRID_SIZE> arucoMarkerDict{cv::aruco::PREDEFINED_DICTIONARY_NAME::DICT_APRILTAG_36h11};
     ArucoSTagDecoder<MARKER_GRID_SIZE> sTagDecoder{arucoMarkerDict, cameraMatrix, distCoeffs, timings};
 

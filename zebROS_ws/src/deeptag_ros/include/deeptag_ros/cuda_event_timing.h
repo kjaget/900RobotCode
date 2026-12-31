@@ -52,6 +52,7 @@ public:
 
     void endFrame(void);
 
+    // Off by default, since recording the events slows down everything being timed
     void setEnabled(const bool enabled);
 
     friend std::ostream &operator<<(std::ostream &stream, const Timings &timings);
@@ -62,7 +63,7 @@ private:
     mutable std::mutex m_mutex;
     std::map<std::string, Timing> m_timings{};
     std::vector<std::string> m_keys_in_insert_order_{};
-    bool m_enabled{true};
+    bool m_enabled{false};
 };
 
 class ScopedEventTiming

@@ -32669,6 +32669,7 @@ int main(void)
         softmax.computeSoftmax(dInput, 1, inputSize / 2, inputSize / 2, cudaStream);
     }
     Timings timings{};
+    timings.setEnabled(true);
     for (size_t i = 0; i < 1000; i++)
     {
         timings.start("computeSoftmax", cudaStream);
