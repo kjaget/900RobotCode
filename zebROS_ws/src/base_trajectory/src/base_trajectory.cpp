@@ -1007,6 +1007,16 @@ bool evaluateTrajectory(T &cost,
 
 	// Generate a cost-per-spline-segment vector
 	cost = remappedTimes.back();
+
+	// Arriving slower than requested can take less time overall, by turning to the
+	// requested direction in a tiny, slow curve right at the end of the path. Add
+	// a cost for that, in seconds per m/s missing, so the optimizer makes room for the turn instead.
+	constexpr T FINAL_SPEED_COST_WEIGHT = 10.0;
+	if (!optParams.back().optimizeDeltaV() && (endSpeed > maxEndSpeed))
+	{
+		cost += FINAL_SPEED_COST_WEIGHT * (endSpeed - maxEndSpeed);
+	}
+
 	segCosts.regularization.clear();
 	for (const auto &op : optParams)
 	{
