@@ -48,7 +48,7 @@ DeepTagImpl<NUM_TILES, USE_SCALED_IMAGE, MARKER_GRID_SIZE>::DeepTagImpl(const De
     , m_poseEstimator{cameraMatrix, distCoeffs, m_arucoMarkerDict.getUnitTagTemplate().getUnitTags(), tagRealSizeInMeter}
 {
     m_sTagDetector.initEngine(modelPath, detectOnnxModelFilename);
-    m_sTagDecoder.initEngine(modelPath, decodeOnnxModelFilename, Precision::FP16, 0.6f);
+    m_sTagDecoder.initEngine(modelPath, decodeOnnxModelFilename, Precision::FP16);
 }
 
 template <size_t NUM_TILES, bool USE_SCALED_IMAGE, size_t MARKER_GRID_SIZE>

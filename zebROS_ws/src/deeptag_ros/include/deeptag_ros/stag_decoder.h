@@ -81,7 +81,7 @@ public:
     void initEngine(const std::string &modelPath,
                     const std::string &onnxModelFilename,
                     const Precision precision,
-                    const float minConfidence);
+                    const float minConfidence = 0.3f);
 
     // Decode tags
     // detectInputs - the full input image, copied to device, as [0][0]. This is the shape the engine
