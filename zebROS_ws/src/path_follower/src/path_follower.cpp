@@ -136,8 +136,8 @@ std::optional<PositionVelocity> PathFollower::run(double &total_distance_travell
 	
 	final_velocities_orientation = interpolate(velocities_.poses[index - 1].header.stamp.toSec(),
 			velocities_.poses[index].header.stamp.toSec(),
-			getYaw(velocities_.poses[index - 1].pose.orientation),
-			getYaw(velocities_.poses[index].pose.orientation),
+			velocities_.poses[index - 1].pose.position.z,
+			velocities_.poses[index].pose.position.z,
 			current_time.toSec());
 #ifdef DEBUG
 	ROS_INFO_STREAM("drive to coordinates: " << index << " (" << final_x << ", " << final_y << ", " << final_orientation << ")");
@@ -182,8 +182,8 @@ std::optional<PositionVelocity> PathFollower::run(double &total_distance_travell
 
 		now_velocities_orientation = interpolate(velocities_.poses[now_index - 1].header.stamp.toSec(),
 				velocities_.poses[now_index].header.stamp.toSec(),
-				getYaw(velocities_.poses[now_index - 1].pose.orientation),
-				getYaw(velocities_.poses[now_index].pose.orientation),
+				velocities_.poses[now_index - 1].pose.position.z,
+				velocities_.poses[now_index].pose.position.z,
 				current_time.toSec());
 	}
 	else
@@ -193,7 +193,7 @@ std::optional<PositionVelocity> PathFollower::run(double &total_distance_travell
 		now_x_velocity = velocities_.poses[0].pose.position.x;
 		now_y_velocity = velocities_.poses[0].pose.position.y;
 		now_orientation = getYaw(path_.poses[0].pose.orientation);
-		now_velocities_orientation = getYaw(velocities_.poses[0].pose.orientation);
+		now_velocities_orientation = velocities_.poses[0].pose.position.z;
 	}
 
 	ROS_INFO_STREAM("now coordinates: " << now_index << " (" << now_x << ", " << now_y << ", " << now_orientation << ")");

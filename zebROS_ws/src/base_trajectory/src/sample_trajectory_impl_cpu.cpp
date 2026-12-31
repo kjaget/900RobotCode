@@ -3,9 +3,8 @@
 
 template <class T>
 SampleTrajectoryImplCpu<T>::SampleTrajectoryImplCpu(double distBetweenArcLength,
-													double distBetweenArcLengthEpsilon,
-													double midTimeInflation)
-	: SampleTrajectoryImpl<T>(distBetweenArcLength, distBetweenArcLengthEpsilon, midTimeInflation)
+													double distBetweenArcLengthEpsilon)
+	: SampleTrajectoryImpl<T>(distBetweenArcLength, distBetweenArcLengthEpsilon)
 {
 }
 
@@ -27,89 +26,25 @@ bool SampleTrajectoryImplCpu<T>::subdivideLength(std::vector<T> &equalArcLengthT
 												 std::vector<T> &equalArcLengthPositions,
 												 const ArcLengthTrajectory<T> &trajectory)
 {
-	// For each cumulative distance
-	// start = prev found time, end = last time
-	// Binary search to get sample[] within tolerance of desired cumulative distance
-	// Push that result onto equalArcLengthTimes
-	T start{static_cast<T>(0.0)};
-
-	// since we're looking for more or less monotonincally increasing values
-	// keep track of the jump to get from one location to another. Use
-	// this as a starting guess for the next length increment
-	T prevStart = start;
-	const auto endTime = trajectory[0].back().endTime();
-	T prevTimeDelta = endTime / static_cast<T>(2.0);
-
+	T endTime;
 	T totalLength;
-	if (trajectory_interface::samplePosition(trajectory[0], endTime, totalLength) == trajectory[0].cend())
+	size_t intervals;
+	T step;
+	T tolerance;
+	if (!this->getSampleSpacing(trajectory, endTime, totalLength, intervals, step, tolerance))
 	{
-		ROS_ERROR_STREAM(__FUNCTION__ << " : error sampling endTime (" << endTime << ") of arc length trajectory");
 		return false;
 	}
 
-	const size_t outSize = ceil(totalLength / this->distBetweenArcLength_) + 1;
-	equalArcLengthTimes.resize(outSize);
-	equalArcLengthPositions.resize(outSize);
+	equalArcLengthTimes.resize(intervals + 1);
+	equalArcLengthPositions.resize(intervals + 1);
 	equalArcLengthTimes[0] = 0; // start at t==0
 	equalArcLengthPositions[0] = 0; // start at distace==0
+	equalArcLengthTimes[intervals] = endTime;
+	equalArcLengthPositions[intervals] = totalLength;
 
-	size_t iterCount = 0;
-	size_t outIdx = 1;
-	for (T currDistance = this->distBetweenArcLength_; currDistance <= totalLength; currDistance += this->distBetweenArcLength_)
-	{
-		auto end = endTime;
-		auto mid = start + prevTimeDelta;
-		if (mid >= end)
-			mid = (start + end) / static_cast<T>(2.0);
-		T currPosition{0};
-		while((end - mid) > static_cast<T>(0.00001)) // Quit if time delta gets too small
-		{
-			const auto trajIt = trajectory_interface::samplePosition(trajectory[0], mid, currPosition);
-			if (trajIt == trajectory[0].cend())
-			{
-				ROS_ERROR_STREAM("sample_trajectory_cpu: could not sample mid state at time " << mid);
-				return false;
-			}
-			iterCount += 1;
-			const T delta = currDistance - currPosition;
-			//ROS_INFO_STREAM("currDistance = " << currDistance << " start=" << start << " mid=" << mid << " end=" << end << " position[0]=" << currPosition << " delta=" << delta);
-			if (fabs(delta) < this->distBetweenArcLengthEpsilon_)
-			{
-				break;
-			}
-
-			if (delta > 0)
-			{
-				start = mid;
-			}
-			else
-			{
-				end = mid;
-			}
-			mid = (start + end) / 2.0;
-		}
-
-		equalArcLengthTimes[outIdx] = mid;
-		equalArcLengthPositions[outIdx] = currPosition;
-		outIdx += 1;
-		start = mid;
-		// Use starting "midpoint" guess of of start time plus
-		// the previous time jump, plus a little bit extra to
-		// make sure we don't undershoot. Undershooting would require a
-		// binary search of basically the entire distance between
-		// mid and end, and since mid is very close to the start,
-		// it is basically a binary search of the entire range.
-		prevTimeDelta = (start - prevStart) * this->midTimeInflation_;
-		prevStart = start;
-	}
-
-	if (equalArcLengthTimes[outIdx - 1] != endTime)
-	{
-		equalArcLengthTimes[outIdx] = endTime;
-		equalArcLengthPositions[outIdx] = totalLength;
-	}
-	// TODO fix me!!! ROS_INFO_STREAM_FILTER(&messageFilter, "iterCount = " << iterCount);
-	return true;
+	return this->subdivideRange(equalArcLengthTimes, equalArcLengthPositions, trajectory,
+								1, intervals, endTime, intervals, step, tolerance);
 }
 
 template <class T>

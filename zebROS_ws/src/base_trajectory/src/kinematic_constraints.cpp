@@ -103,21 +103,30 @@ void Kinematics<T>::setPathLimitDistance(T path_limit_distance)
 }
 
 template <class T>
-Constraint<T>::Constraint(const base_trajectory_msgs::Constraint &msg)
+Constraint<T>::Constraint(const base_trajectory_msgs::Constraint &msg, const geometry_msgs::Transform &pathToBox)
 	: minX_(std::min(msg.corner1.x, msg.corner2.x))
 	, maxX_(std::max(msg.corner1.x, msg.corner2.x))
 	, minY_(std::min(msg.corner1.y, msg.corner2.y))
 	, maxY_(std::max(msg.corner1.y, msg.corner2.y))
+	, xOffset_(pathToBox.translation.x)
+	, yOffset_(pathToBox.translation.y)
 	, kinematics_(msg.max_accel, msg.max_decel, msg.max_vel, msg.max_cent_accel, msg.path_limit_distance)
 {
+	const auto &q = pathToBox.rotation;
+	const double yaw = atan2(2. * (q.w * q.z + q.x * q.y), 1. - 2. * (q.y * q.y + q.z * q.z));
+	cosYaw_ = cos(yaw);
+	sinYaw_ = sin(yaw);
 }
 
 // Check to see if the x,y are in range of this Constraint definition
 template <class T>
 bool Constraint<T>::inRange(T robotX, T robotY) const
 {
-	return ((robotX >= minX_) && (robotX <= maxX_) &&
-	        (robotY >= minY_) && (robotY <= maxY_));
+	// Convert from the path frame into the box's frame
+	const T x = cosYaw_ * robotX - sinYaw_ * robotY + xOffset_;
+	const T y = sinYaw_ * robotX + cosYaw_ * robotY + yOffset_;
+	return ((x >= minX_) && (x <= maxX_) &&
+	        (y >= minY_) && (y <= maxY_));
 }
 
 // Get the kinematic limits for the current x, y position
@@ -147,16 +156,9 @@ KinematicConstraints<T>::KinematicConstraints(const Kinematics<T> &kinematics)
 }
 
 template <class T>
-void KinematicConstraints<T>::addConstraints(const std::vector<base_trajectory_msgs::Constraint> &msg)
+void KinematicConstraints<T>::addConstraint(const base_trajectory_msgs::Constraint &msg, const geometry_msgs::Transform &pathToBox)
 {
-	for (const auto &m : msg)
-		addConstraint(m);
-}
-
-template <class T>
-void KinematicConstraints<T>::addConstraint(const base_trajectory_msgs::Constraint &msg)
-{
-	constraints_.emplace_back(Constraint<T>(msg));
+	constraints_.emplace_back(Constraint<T>(msg, pathToBox));
 }
 
 template <class T>

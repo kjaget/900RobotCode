@@ -1,49 +1,29 @@
 # maximum error for each segment when parameterizing spline arclength (meters)
-seg_length_epsilon: .001
+seg_length_epsilon: .0001
 
 # equal-spaced arc length distance sampled from parameterized spline (meters)
 dist_between_arc_lengths: 0.035
 # error tolerance for above (meters)
 dist_between_arc_lengths_epsilon: 0.01
 
-# multiplier to prev distance for picking midpoint of
-# next distance searched in arc length subdivision
-mid_time_inflation: 1.25
-
 # spacing of waypoints along final generated path (meters)
 path_dist_between_arc_lengths: 0.01
 # error tolerance for final path waypoint spacing (meters)
 path_dist_between_arc_lengths_epsilon: 0.001
 
-# RPROP initial deltaCost value
-initial_delta_cost_epsilon: 0.05
-
-# RPROP minimum deltaCost value
-min_delta_cost_epsilon: 0.0075
-
-# RPROP initial bestCost value
-# Cost improvments of less than this value won't trigger a rerun
-# of another loop at the current deltaCostEpsilon value
-initial_best_cost_epsilon: 0.02
-
-# RPROP - how many improvements in cost before moving on to the next variable
-momentum_counter: 4
-
-# RPROP max consecutive inner loop iterations where change in cost is < delta cost before exiting
-max_delta_cost_exit_counter: 3
-
-# RPROP initial optimization value change
-initial_dparam: 0.5
-
-# RPROP Number of iterations of consecutive huge costs before 
-# moving on to the next variable
-optimization_counter_max: 100
-
-# RPROP Cost includes L2 sum of squares of changes in parameters
+# Cost includes L2 sum of squares of changes in parameters
 # from their initial values. This is a multiplier to that
 # additional cost to reduce the impact it has relative to
 # path drive time cost.
 regularization_lambda: 0.0025
+
+# Stop optimizing once cost (seconds) or all of the optimization
+# parameters change by less than this
+optimization_tolerance: 0.001
+
+# Max time to spend optimizing a path (seconds). The best path
+# found by then is used
+optimization_max_time: 0.25
 
 # how far robot can diverge from straight-line path between waypoints (meters)
 path_distance_limit: 0.05

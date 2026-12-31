@@ -285,26 +285,14 @@ void writeMatlabPathNew(const std::vector<geometry_msgs::PoseStamped> &poses,
 	{
 		velocities[0].push_back(pose.pose.position.x);
 		velocities[1].push_back(pose.pose.position.y);
-		double roll;
-		double pitch;
-		double yaw;
-		const tf2::Quaternion rotQuat(pose.pose.orientation.x, pose.pose.orientation.y, pose.pose.orientation.z, pose.pose.orientation.w);
-
-		tf2::Matrix3x3(rotQuat).getRPY(roll, pitch, yaw);
-		velocities[2].push_back(yaw);
+		velocities[2].push_back(pose.pose.position.z); // theta rate
 	}
 	std::array<std::vector<double>, 3> accelerations;
 	for (const auto &pose : poses_acceleration)
 	{
 		accelerations[0].push_back(pose.pose.position.x);
 		accelerations[1].push_back(pose.pose.position.y);
-		double roll;
-		double pitch;
-		double yaw;
-		const tf2::Quaternion rotQuat(pose.pose.orientation.x, pose.pose.orientation.y, pose.pose.orientation.z, pose.pose.orientation.w);
-
-		tf2::Matrix3x3(rotQuat).getRPY(roll, pitch, yaw);
-		accelerations[2].push_back(yaw);
+		accelerations[2].push_back(pose.pose.position.z); // theta rate
 	}
 
 	std::stringstream str;

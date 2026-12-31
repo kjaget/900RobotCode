@@ -86,6 +86,9 @@ class PathFollower
 {
 	private:
 		nav_msgs::Path path_;
+		// Velocity path convention (same for every velocity path, e.g. the velocity_path in Path.action):
+		// pose.position.x/y = linear velocity (m/s), pose.position.z = yaw rate (rad/s), orientation unused (identity).
+		// Do not read yaw rate from orientation: a quaternion wraps past pi rad/s.
 		nav_msgs::Path velocities_; // Issues #419 says this can be the same type 
 
 		size_t num_waypoints_ = 0;

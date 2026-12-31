@@ -4,7 +4,6 @@
 #include "base_trajectory/obstacle_gradient.h"
 #include "base_trajectory/obstacle_gradient_impl_cpu.h"
 #include "base_trajectory/obstacle_gradient_impl_cuda.h"
-#include "base_trajectory/obstacle_gradient_impl_threaded.h"
 
 using std::chrono::high_resolution_clock;
 using std::chrono::duration_cast;
@@ -17,8 +16,6 @@ ObstacleGradient::ObstacleGradient(int xs, int ys, uint8_t threshold, ObstacleGr
     const auto t1 = high_resolution_clock::now();
 	if (implType == ObstacleGradientImplType::CPU)
 		impl_ = std::make_unique<ObstacleGradientImplCpu>(xs, ys, threshold);
-	else if (implType == ObstacleGradientImplType::THREADED)
-		impl_ = std::make_unique<ObstacleGradientImplThreaded>(xs, ys, threshold);
 	else if (implType == ObstacleGradientImplType::CUDA)
 		impl_ = std::make_unique<ObstacleGradientImplCuda>(xs, ys, threshold);
     const auto t2 = high_resolution_clock::now();

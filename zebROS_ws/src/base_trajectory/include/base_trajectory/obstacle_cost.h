@@ -14,7 +14,6 @@ template <class T> class ObstacleCostImpl;
 enum class ObstacleCostImplType
 {
 	CPU,
-	THREADED,
 	CUDA
 };
 template <class T>

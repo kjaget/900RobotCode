@@ -19,8 +19,6 @@ ObstacleCost<T>::ObstacleCost(const ObstacleCostImplType type)
     //const auto t1 = high_resolution_clock::now();
 	if (type == ObstacleCostImplType::CPU)
 		impl_ = std::make_unique<ObstacleCostImplCpu<T>>();
-	else if (type == ObstacleCostImplType::THREADED) // TODO - write me?
-		impl_ = std::make_unique<ObstacleCostImplCpu<T>>();
 	else if (type == ObstacleCostImplType::CUDA)
 		impl_ = std::make_unique<ObstacleCostImplCuda<T>>();
     //const auto t2 = high_resolution_clock::now();

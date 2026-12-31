@@ -84,7 +84,6 @@ int main(void)
 	costs[toIndex(7,6,nx)] = 253;
 
 	runTest(nx, ny, costs.get(), potentials.get(), ObstacleGradientImplType::CPU, "CPU");
-	runTest(nx, ny, costs.get(), potentials.get(), ObstacleGradientImplType::THREADED, "THREADED");
 	if (hasCudaGPU())
 	{
 		runTest(nx, ny, costs.get(), potentials.get(), ObstacleGradientImplType::CUDA, "CUDA");

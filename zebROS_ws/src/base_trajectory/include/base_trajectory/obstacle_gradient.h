@@ -15,8 +15,7 @@
 enum class ObstacleGradientImplType
 {
 	CUDA,
-	CPU,
-	THREADED
+	CPU
 };
 
 class ObstacleGradientImpl;

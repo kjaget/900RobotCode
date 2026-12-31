@@ -1,5 +1,3 @@
-#include <limits>
-#include "ros/console.h"
 //#include "cuda_profiler_api.h"
 #include "base_trajectory/cuda_utils.h"
 #include "base_trajectory/obstacle_gradient_impl_cuda.h"
@@ -11,9 +9,7 @@ ObstacleGradientImplCuda::ObstacleGradientImplCuda(int xs, int ys, uint8_t thres
 	setSize(xs, ys);
 	cudaSafeCall(cudaStreamCreateWithFlags(&cudaStreamH_, cudaStreamNonBlocking));
 	cudaSafeCall(cudaStreamCreateWithFlags(&cudaStreamV_, cudaStreamNonBlocking));
-	cudaSafeCall(cudaStreamCreateWithFlags(&cudaStreamForGraph_, cudaStreamNonBlocking));
 	cudaSafeCall(cudaEventCreate(&cudaEventInputReady_));
-	cudaSafeCall(cudaEventCreate(&cudaEventHKernel_));
 	cudaSafeCall(cudaEventCreate(&cudaEventVKernel_));
 }
 
@@ -22,16 +18,14 @@ ObstacleGradientImplCuda::~ObstacleGradientImplCuda()
 	freeDeviceMemory();
 	cudaSafeCall(cudaStreamDestroy(cudaStreamH_));
 	cudaSafeCall(cudaStreamDestroy(cudaStreamV_));
-	cudaSafeCall(cudaStreamDestroy(cudaStreamForGraph_));
 	cudaSafeCall(cudaEventDestroy(cudaEventInputReady_));
-	cudaSafeCall(cudaEventDestroy(cudaEventHKernel_));
 	cudaSafeCall(cudaEventDestroy(cudaEventVKernel_));
 	//cudaDeviceReset();
 	//cudaProfilerStop();
 }
 
 __global__
-void calcHorizontal(const int nx, int ny, const unsigned char* costs, const uint8_t threshold, const unsigned int maxUInt, unsigned int* hPotentials)
+void calcHorizontal(const int nx, int ny, const unsigned char* costs, const uint8_t threshold, const unsigned int noFree, unsigned int* hPotentials)
 {
 	// Each thread handles an individual row
 	const int row = blockIdx.x * blockDim.x + threadIdx.x;
@@ -46,7 +40,7 @@ void calcHorizontal(const int nx, int ny, const unsigned char* costs, const uint
 		}
 		else
 		{
-			hPotentials[i] = maxUInt;
+			hPotentials[i] = noFree;
 		}
 	}
 	// For this row iteratively propagate potentials from left and right of each cell
@@ -62,7 +56,7 @@ void calcHorizontal(const int nx, int ny, const unsigned char* costs, const uint
 }
 
 __global__
-void calcVertical(const int nx, const int ny, const unsigned char* costs, const uint8_t threshold, const unsigned int maxUInt, unsigned int* vPotentials)
+void calcVertical(const int nx, const int ny, const unsigned char* costs, const uint8_t threshold, const unsigned int noFree, unsigned int* vPotentials)
 {
 	// Each thread handles an individual col
 	const int col = blockIdx.x * blockDim.x + threadIdx.x;
@@ -78,7 +72,7 @@ void calcVertical(const int nx, const int ny, const unsigned char* costs, const 
 		}
 		else
 		{
-			vPotentials[i] = maxUInt;
+			vPotentials[i] = noFree;
 		}
 	}
 
@@ -105,8 +99,7 @@ void sumHorizonalVertical(const int nx, const int ny, unsigned int* hPotentials,
 	const int startIdx = row * nx;
 	for (int i = startIdx; i < startIdx + nx; i++)
 	{
-		hPotentials[i] += vPotentials[i];
-		hPotentials[i] *= costs[i];
+		hPotentials[i] = obstacleDistance(hPotentials[i], vPotentials[i], nx + ny) * costs[i];
 	}
 }
 
@@ -120,35 +113,25 @@ void sumHorizonalVertical(const int nx, const int ny, unsigned int* hPotentials,
 void ObstacleGradientImplCuda::calculatePotentials(const unsigned char* costs, unsigned int* potentials)
 {
 	constexpr size_t THREADS_PER_BLOCK = 128;
+	// Not captured into a CUDA graph, since that would fix the threshold, map
+	// size and host buffers at whatever they were on the first call
 	// memcpy h2d costs
-	if (recordCudaGraph_)
-	{
-		cudaSafeCall(cudaStreamBeginCapture(cudaStreamH_, cudaStreamCaptureModeGlobal));
-		cudaSafeCall(cudaMemcpyAsync(deviceCosts_, costs, ns_ * sizeof(*costs), cudaMemcpyHostToDevice, cudaStreamH_));
-		cudaSafeCall(cudaEventRecord(cudaEventInputReady_, cudaStreamH_));
-		// calc horizontal
-		calcHorizontal<<<numBlocks(THREADS_PER_BLOCK, ny_), THREADS_PER_BLOCK, 0, cudaStreamH_>>>(nx_, ny_, deviceCosts_, threshold_, std::numeric_limits<unsigned int>::max(), deviceHPotentials_);
-		cudaSafeCall(cudaEventRecord(cudaEventHKernel_, cudaStreamH_));
-		// calc vertical
-		cudaSafeCall(cudaStreamWaitEvent(cudaStreamV_, cudaEventInputReady_, 0));
-		calcVertical<<<numBlocks(THREADS_PER_BLOCK, nx_), THREADS_PER_BLOCK, 0, cudaStreamV_>>>(nx_, ny_, deviceCosts_, threshold_, std::numeric_limits<unsigned int>::max(), deviceVPotentials_);
-		cudaSafeCall(cudaEventRecord(cudaEventVKernel_, cudaStreamV_));
+	cudaSafeCall(cudaMemcpyAsync(deviceCosts_, costs, ns_ * sizeof(*costs), cudaMemcpyHostToDevice, cudaStreamH_));
+	cudaSafeCall(cudaEventRecord(cudaEventInputReady_, cudaStreamH_));
+	// calc horizontal
+	calcHorizontal<<<numBlocks(THREADS_PER_BLOCK, ny_), THREADS_PER_BLOCK, 0, cudaStreamH_>>>(nx_, ny_, deviceCosts_, threshold_, nx_ + ny_, deviceHPotentials_);
+	// calc vertical, at the same time as horizontal
+	cudaSafeCall(cudaStreamWaitEvent(cudaStreamV_, cudaEventInputReady_, 0));
+	calcVertical<<<numBlocks(THREADS_PER_BLOCK, nx_), THREADS_PER_BLOCK, 0, cudaStreamV_>>>(nx_, ny_, deviceCosts_, threshold_, nx_ + ny_, deviceVPotentials_);
+	cudaSafeCall(cudaEventRecord(cudaEventVKernel_, cudaStreamV_));
 
-		// sum h+v into h once both the sub-sums are complete
-		cudaSafeCall(cudaStreamWaitEvent(cudaStreamH_, cudaEventHKernel_, 0)); // redundant?
-		cudaSafeCall(cudaStreamWaitEvent(cudaStreamH_, cudaEventVKernel_, 0));
-		sumHorizonalVertical<<<numBlocks(THREADS_PER_BLOCK, ny_), THREADS_PER_BLOCK, 1, cudaStreamH_>>>(nx_, ny_, deviceHPotentials_, deviceVPotentials_, deviceCosts_);
+	// sum h+v into h once both the sub-sums are complete
+	cudaSafeCall(cudaStreamWaitEvent(cudaStreamH_, cudaEventVKernel_, 0));
+	sumHorizonalVertical<<<numBlocks(THREADS_PER_BLOCK, ny_), THREADS_PER_BLOCK, 1, cudaStreamH_>>>(nx_, ny_, deviceHPotentials_, deviceVPotentials_, deviceCosts_);
 
-		// memcpy async d2h device Hpotentials into host potentials
-		cudaSafeCall(cudaMemcpyAsync(potentials, deviceHPotentials_, ns_ * sizeof(*potentials), cudaMemcpyDeviceToHost, cudaStreamH_));
-		cudaSafeCall(cudaStreamEndCapture(cudaStreamH_, &cudaGraph_));
-		cudaSafeCall(cudaGraphInstantiate(&cudaGraphExec_, cudaGraph_, 0, 0, 0));
-		recordCudaGraph_ = false;
-		ROS_INFO_STREAM("Graph created");
-	}
-
-	cudaSafeCall(cudaGraphLaunch(cudaGraphExec_, cudaStreamForGraph_));
-	cudaSafeCall(cudaStreamSynchronize(cudaStreamForGraph_));
+	// memcpy async d2h device Hpotentials into host potentials
+	cudaSafeCall(cudaMemcpyAsync(potentials, deviceHPotentials_, ns_ * sizeof(*potentials), cudaMemcpyDeviceToHost, cudaStreamH_));
+	cudaSafeCall(cudaStreamSynchronize(cudaStreamH_));
 }
 
 void ObstacleGradientImplCuda::setSize(int nx, int ny)
@@ -162,7 +145,6 @@ void ObstacleGradientImplCuda::setSize(int nx, int ny)
 		cudaSafeCall(cudaMalloc(&deviceHPotentials_, ns_ * sizeof(*deviceHPotentials_)));
 		cudaSafeCall(cudaMalloc(&deviceVPotentials_, ns_ * sizeof(*deviceVPotentials_)));
 		cudaSafeCall(cudaMalloc(&deviceCosts_, ns_ * sizeof(*deviceCosts_)));
-		recordCudaGraph_ = true;
 	}
 }
 

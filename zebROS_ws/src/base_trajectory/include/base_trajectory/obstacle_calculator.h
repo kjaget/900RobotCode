@@ -15,7 +15,6 @@
 #include <memory>
 #include <vector>
 #include <costmap_2d/costmap_2d_ros.h>
-//#include "base_trajectory/thread_pool.h"
 #include "base_trajectory/obstacle_cost_impl_cpu.h"
 #include "base_trajectory/obstacle_gradient_impl.h"
 #include "spline_util/spline_util.h"
@@ -31,22 +30,15 @@ public:
 						const std::vector<SegmentState<T>> &xStates,
 						const std::vector<SegmentState<T>> &yStates);
 
-	void waitForCompletion();
 	int getThreshold(void) const;
 	void setThreshold(int threshold);
 
 private:
-	void calculatePotentialsWorker();
-	void calculateCostsWorker(std::vector<T> &arcSegCosts,
-							  const geometry_msgs::TransformStamped &pathToMapTransform,
-							  const std::vector<SegmentState<T>> &xStates,
-							  const std::vector<SegmentState<T>> &yStates);
 	//std::unique_ptr<ObstacleCostImpl<T>> obstacleCostImpl_;
 	ObstacleCostImplCpu<T> obstacleCostImpl_;
 	std::unique_ptr<ObstacleGradientImpl> obstacleGradientImpl_;
 	std::vector<unsigned int> potentials_;
 	std::shared_ptr<costmap_2d::Costmap2DROS> costmap_;
-	//ThreadPool threadPool_;
 };
 
 #endif

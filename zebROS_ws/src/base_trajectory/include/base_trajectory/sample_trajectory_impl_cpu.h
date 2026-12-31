@@ -8,8 +8,7 @@ class SampleTrajectoryImplCpu : public SampleTrajectoryImpl<T>
 {
 	public:
 		SampleTrajectoryImplCpu(double distBetweenArcLength,
-								double distBetweenArcLengthEpsilon,
-								double midTimeInflation);
+								double distBetweenArcLengthEpsilon);
 		virtual bool sample(std::vector<T> &equalArcLengthTimes,
 					std::vector<T> &equalArcLengthPositions,
 					std::vector<SegmentState<T>> &xStates,

@@ -5,12 +5,14 @@
 // http://www2.informatik.uni-freiburg.de/~lau/paper/lau09iros.pdf
 // http://ais.informatik.uni-freiburg.de/teaching/ws09/robotics2/projects/mr2-p6-paper.pdf
 //
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <angles/angles.h>
 #include <costmap_2d/costmap_2d_ros.h>
 #include <tf2/LinearMath/Quaternion.h>
+#include <tf2/utils.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 #include <tf2_ros/transform_listener.h>
 
@@ -47,52 +49,24 @@ double segLengthEpsilon;
 // Used to generate equally-spaced points along the entire
 // arclength of the x-y spline.  Points are spaced
 // distBetweenArcLengths apart, +/- distBetweenArcLengthEpsilon
-// midTimeInflation is used to bias the binary search value - since
-// the search is for monotonically increasing arglengths, the code assumes
-// that the "mid"point of the next search should be the location of the
-// last point found plus the previous distance between points.  The "mid"point
-// is moved a bit futher out to account for cases where the curvature changes
-//  - it is more efficent to be a little bit beyond the expected value rather than
-// closer to it.  midTimeInflation is the multipler for that distance.
 double distBetweenArcLengths; // 3 cm
 double distBetweenArcLengthEpsilon; // 2.5 mm
-double midTimeInflation;
 
-// TODO - these aren't used. They should be similar to the above vars,
-// but for when publishing the final path results rather than for internal
-// calcs. Currently the above vars are used in both cases
+// Similar to the above vars, but used when publishing the final path
+// results rather than for the internal calcs during optimization
 double pathDistBetweenArcLengths; // 30 cm
 double pathDistBetweenArcLengthsEpsilon; // 1 cm
 
-// RPROP optimization parameters.  The code skips to the next optimization
-// variable if the deltaCost for a step is less than deltaCost.  This value is
-// gradually decreased as the result is optimized. This holds the initial and
-// minimum value of deltaCost
-double initialDeltaCostEpsilon;
-double minDeltaCostEpsilon;
+// NLOPT optimization parameters. Stop once a step changes the cost
+// (seconds, plus penalties) or all of the optimization parameters by less
+// than the tolerance, or after running for the max time (seconds)
+double optimizationTolerance;
+double optimizationMaxTime;
 
-// Threshold for counting a new best cost as significant. Additional best
-// costs below this threshold will be used, but they won't count towards
-// checks to repeat another loop of the same detlta cost epsilon value.
-// This prevents the code from microoptimizing for results that can't
-// be seen on the robot, e.g. improving a path by 0.01 seconds using
-// thousands of iterations of optimization attempts
-double initialBestCostEpsilon;
-
-// RPROP - how many improvements in cost before moving on to the next variable
-int momentumCounter;
-
-// RPROP - multipler for param regularization cost - the higher this is,
+// Multipler for param regularization cost - the higher this is,
 // the more the optimizer will prefer paths with opt params closer to
 // their starting values rather than paths with lower times
 double regularizationLambda;
-
-// How many consecutive attemps at optimization the resulting cost is
-// change is less than the minimum before moving on to the next variable
-int maxDeltaCostExitCounter;
-
-// Initial change added to optimization parameter in the RPROP loop
-double initialDParam;
 
 // Robot limits for evaluating path cost
 double driveBaseRadius;
@@ -100,8 +74,6 @@ KinematicConstraints<TrajectoryPointType> kinematicConstraints;
 
 MessageFilter messageFilter(true);
 bool writeMatlabFiles{false};
-
-int optimizationCounterMax;
 
 std::shared_ptr<costmap_2d::Costmap2DROS> costmap{nullptr};
 std::string pathFrameID;
@@ -155,6 +127,18 @@ T rotationToLinear(const T radians)
 	return driveBaseRadius * radians;
 }
 
+// Path length (or speed) including rotation. The drive wheels have to cover
+// the linear motion plus the motion needed to turn the robot, and in the
+// worst case both point the same way for one of the wheels. That means
+// limiting this to the max speed of a wheel makes rotation use up some of the
+// speed available for x-y motion, while leaving full speed in any
+// direction if the robot isn't turning. It also gives turning in place a length.
+template <class T>
+T combinedLength(const T x, const T y, const T radians)
+{
+	return sqrt(x * x + y * y) + fabs(rotationToLinear(radians));
+}
+
 // Transform the x,y, theta values encoded in positions using
 // the transformStamped passed in as the second argument
 bool transformTrajectoryPoint(std::vector<double> &positions,
@@ -183,153 +167,122 @@ bool transformTrajectoryPoint(std::vector<double> &positions,
 	return true;
 }
 
-// Transform the x,y, theta values encoded in positions from
-// a source reference frame (included in fromHeader) to a
-// different destination frame (in toFrame)
-bool transformTrajectoryPoint(std::vector<double> &positions,
-							  const std_msgs::Header &fromHeader,
-							  const std::string &toFrame)
+// Get the transform which takes coordinates in sourceFrame into targetFrame.
+// An empty frame name, or matching names, give the identity transform
+bool lookupFrameTransform(geometry_msgs::TransformStamped &transformStamped,
+                          const std::string &targetFrame,
+                          const std::string &sourceFrame,
+                          const ros::Time &stamp)
 {
-	if (fromHeader.frame_id.empty() || toFrame.empty())
+	transformStamped = geometry_msgs::TransformStamped();
+	transformStamped.header.stamp = stamp;
+	transformStamped.header.frame_id = targetFrame;
+	transformStamped.child_frame_id = sourceFrame;
+	transformStamped.transform.rotation.w = 1;
+	if (sourceFrame.empty() || targetFrame.empty() || (sourceFrame == targetFrame))
 	{
 		return true;
 	}
 
-	geometry_msgs::PoseStamped poseStamped;
-
-	ROS_INFO_STREAM("From pose " << positions[0] << ", " << positions[1] << ", " << positions[2] << " in frame " << fromHeader.frame_id);
-	poseStamped.header = fromHeader;
-	poseStamped.pose.position.x = positions[0];
-	poseStamped.pose.position.y = positions[1];
-	poseStamped.pose.position.z = 0;
-	tf2::Quaternion quaternion;
-	quaternion.setRPY(0,0,positions[2]);
-	poseStamped.pose.orientation = tf2::toMsg(quaternion);
-
 	try
 	{
-		poseStamped = tfBuffer->transform(poseStamped, toFrame);
+		transformStamped = tfBuffer->lookupTransform(targetFrame, sourceFrame, stamp, ros::Duration(0.25));
 	}
-	catch(tf2::TransformException &ex)
+	catch(const tf2::TransformException &ex)
 	{
-		ROS_ERROR_STREAM("base_trajectory : Error transforming frame from " << fromHeader.frame_id << " to " << toFrame << " : " << ex.what());
+		ROS_ERROR_STREAM("base_trajectory : Error getting transform from " << sourceFrame << " to " << targetFrame << " : " << ex.what());
 		return false;
 	}
-	positions[0] = poseStamped.pose.position.x;
-	positions[1] = poseStamped.pose.position.y;
-	const tf2::Quaternion poseQuat(poseStamped.pose.orientation.x, poseStamped.pose.orientation.y, poseStamped.pose.orientation.z, poseStamped.pose.orientation.w);
-	double roll;
-	double pitch;
-	tf2::Matrix3x3(poseQuat).getRPY(roll, pitch, positions[2]);
-
-	ROS_INFO_STREAM("  To pose " << positions[0] << ", " << positions[1] << ", " << positions[2] << " in frame " << toFrame);
 	return true;
 }
 
-bool transformConstraintPoint(geometry_msgs::Point &point,
-							  const std_msgs::Header &fromHeader,
-							  const std::string &toFrame)
+// Rotate the x-y part of a velocity or acceleration by the rotation
+// in transformStamped. Theta rates are unchanged
+void rotateTrajectoryVector(std::vector<double> &vector,
+                            const geometry_msgs::TransformStamped &transformStamped)
 {
-
-	std::vector<double> position;
-	position.push_back(point.x);
-	position.push_back(point.y);
-	position.push_back(0);
-	if (!transformTrajectoryPoint(position, fromHeader, toFrame))
+	if (vector.size() < 2)
 	{
-		return false;
-	}
-	point.x = position[0];
-	point.y = position[1];
-	return true;
-}
-
-bool transformConstraintPoint(geometry_msgs::Point &point,
-                              const geometry_msgs::TransformStamped &transformStamped)
-{
-
-	std::vector<double> position;
-	position.push_back(point.x);
-	position.push_back(point.y);
-	position.push_back(0);
-	if (!transformTrajectoryPoint(position, transformStamped))
-	{
-		return false;
-	}
-	point.x = position[0];
-	point.y = position[1];
-	return true;
-}
-
-
-// Helper function for finding 2nd derivative
-// (acceleration) term of start and end point
-template <class T, size_t Joints>
-void setFirstLastPointAcceleration(const std::vector<double> &accelerations,
-								   const std::array<trajectory_interface::SegmentState<T>, Joints> &state1,
-								   const std::array<trajectory_interface::SegmentState<T>, Joints> &state2,
-								   std::array<trajectory_interface::SegmentState<T>, Joints> &state)
-{
-	if (accelerations.size() >= Joints)
-	{
-		for (size_t i = 0; i < Joints; i++)
-		{
-			state[i].acceleration = accelerations[i];
-		}
 		return;
 	}
-	// Rename vars to match notation in the paper
-	const T Ax  = state1[0].position;
-	const T Ay  = state1[1].position;
-	const T At  = state1[2].position;
-	const T tAx = state1[0].velocity;
-	const T tAy = state1[1].velocity;
-	const T tAt = state1[2].velocity;
-	const T Bx  = state2[0].position;
-	const T By  = state2[1].position;
-	const T Bt  = state2[2].position;
-	const T tBx = state2[0].velocity;
-	const T tBy = state2[1].velocity;
-	const T tBt = state2[2].velocity;
-
-	const T xaccel = 6.0 * Ax + 2.0 * tAx + 4.0 * tBx - 6.0 * Bx;
-	const T yaccel = 6.0 * Ay + 2.0 * tAy + 4.0 * tBy - 6.0 * By;
-	const T taccel = 6.0 * At + 2.0 * tAt + 4.0 * tBt - 6.0 * Bt;
-
-	// Don't overwrite requested input accelerations
-	if (accelerations.empty())
-	{
-		state[0].acceleration = xaccel;
-	}
-	else
-	{
-		state[0].acceleration = accelerations[0];
-	}
-	if (accelerations.size() <= 1)
-	{
-		state[1].acceleration = yaccel;
-	}
-	else
-	{
-		state[1].acceleration = accelerations[1];
-	}
-	if (accelerations.size() <= 2)
-	{
-		state[2].acceleration = taccel;
-	}
-	else
-	{
-		state[2].acceleration = accelerations[2];
-	}
+	const double yaw = tf2::getYaw(transformStamped.transform.rotation);
+	const double x = vector[0];
+	const double y = vector[1];
+	vector[0] = x * cos(yaw) - y * sin(yaw);
+	vector[1] = x * sin(yaw) + y * cos(yaw);
 }
 
-// Find the angle that line p1p2 is pointing at
+
+// 2nd derivative at the start and at the end of a cubic bezier
+// spline connecting A to B. Names match the notation in the paper
 template <class T>
-T getLineAngle(const std::vector<T> &p1, const std::vector<T> &p2)
+T cubicStartAcceleration(const SegmentState<T> &A, const SegmentState<T> &B)
 {
-	return angles::normalize_angle_positive(atan2(p2[1] - p1[1], p2[0] - p1[0]));
+	return -6.0 * A.position - 4.0 * A.velocity - 2.0 * B.velocity + 6.0 * B.position;
 }
 
+template <class T>
+T cubicEndAcceleration(const SegmentState<T> &A, const SegmentState<T> &B)
+{
+	return 6.0 * A.position + 2.0 * A.velocity + 4.0 * B.velocity - 6.0 * B.position;
+}
+
+// Set the spline tangent for a waypoint with a requested velocity.
+// The velocity is in m/s and rad/s, but the tangent is a change in position
+// per unit of spline time, and each spline segment is always 1 unit long no
+// matter how long it takes to drive. So only use the direction
+// of the request (including the ratio between x-y motion and rotation) and get the
+// magnitude from distance * lengthScale. The requested speed is applied later on, while
+// generating the velocity profile.
+// A slow robot can change direction almost immediately, so don't make the tangent any
+// longer than needed. The curvature at the waypoint is at most about
+// 6 * distance / length^2, so this is the length which keeps speed^2 * curvature
+// under the centripetal acceleration limit. Otherwise a few cm/sec of odometry noise
+// would bend the path as much as moving at full speed does. Treat anything slower than
+// STOPPED_SPEED as not moving for the same reason.
+// Points which also have accelerations are used as is
+template <class T, size_t Joints>
+void setRequestedTangent(const trajectory_msgs::JointTrajectoryPoint &point,
+						 const T distance,
+						 const T lengthScale,
+						 std::array<SegmentState<T>, Joints> &state)
+{
+	T scale = 1.0;
+	if (point.accelerations.empty())
+	{
+		const T speed = combinedLength<T>(point.velocities[0], point.velocities[1], point.velocities[2]);
+		constexpr T STOPPED_SPEED = 0.05; // m/s
+		const T maxLength = speed * sqrt(static_cast<T>(6.0) * distance / kinematicConstraints.globalKinematics().getMaxCentAccel());
+		scale = (speed > STOPPED_SPEED) ? (std::min(distance * lengthScale, maxLength) / speed) : 0.0;
+	}
+	for (size_t i = 0; i < Joints; i++)
+	{
+		state[i].velocity = point.velocities[i] * scale;
+	}
+}
+
+// Straight line connecting two waypoints
+template <class T>
+struct WaypointLine
+{
+	WaypointLine(const std::array<SegmentState<T>, 3> &p1, const std::array<SegmentState<T>, 3> &p2)
+		: length(hypot(p2[0].position - p1[0].position, p2[1].position - p1[1].position))
+		, rotation(p2[2].position - p1[2].position)
+		, combined(length + fabs(rotationToLinear(rotation)))
+	{
+		// Leave direction at 0,0 if both points are at the same location
+		if (length > 0)
+		{
+			dirX = (p2[0].position - p1[0].position) / length;
+			dirY = (p2[1].position - p1[1].position) / length;
+		}
+	}
+	T length;   // x-y distance
+	T rotation;
+	T combined; // x-y distance plus the wheel motion needed for the rotation
+	T dirX{0};  // unit vector from p1 to p2
+	T dirY{0};
+};
 
 // Generate a spline which hits the positions / velocities / accelerations
 // defined in points + optParams, and return the trajectory in
@@ -359,115 +312,75 @@ bool generateSpline(const std::vector<trajectory_msgs::JointTrajectoryPoint> &po
 		//points[i].positions[1] += optParams[i].posY_;
 	}
 
-	initSplinePoints[0].state[0].velocity = points[0].velocities[0];
-	initSplinePoints[0].state[1].velocity = points[0].velocities[1];
-	initSplinePoints[0].state[2].velocity = points[0].velocities[2];
-
-	initSplinePoints.back().state[0].velocity = points.back().velocities[0];
-	initSplinePoints.back().state[1].velocity = points.back().velocities[1];
-	initSplinePoints.back().state[2].velocity = points.back().velocities[2];
 	// Auto - generate velocities and accelerations for splines
 	// based on a simple heuristic. This is becoming less simple
 	// by the moment.
 	// Velocities of intermediate points are tangent
 	// to the bisection of the angle between the incoming
 	// and outgoing line segments.
-	// Length of the tangent is min distance to either
-	// previous or next waypoint
+	// Length of the tangent is a multiple of the min distance to either
+	// previous or next waypoint. It gets shorter the sharper the turn is, down
+	// to 0 for a path which reverses direction.
 	// See http://www2.informatik.uni-freiburg.de/~lau/students/Sprunk2008.pdf
 	// sectopm 4.1.1 and
 	// http://ais.informatik.uni-freiburg.de/teaching/ws09/robotics2/projects/mr2-p6-paper.pdf
 	// section 3.2 (equation 2 & 3) for details
 	//
-	T prevAngle = getLineAngle(points[0].positions, points[1].positions);
-	T prevLength = hypot(points[1].positions[0] - points[0].positions[0],
-						 points[1].positions[1] - points[0].positions[1]);
-
-	T prevRotLength = points[1].positions[2] - points[0].positions[2];
+	WaypointLine<T> prevLine(initSplinePoints[0].state, initSplinePoints[1].state);
+	setRequestedTangent(points[0], prevLine.combined, optParams[0].lengthScale_, initSplinePoints[0].state);
 
 	for (size_t i = 1; i < (points.size() - 1); i++)
 	{
-		const auto &mi   = points[i].positions;
-		const auto &mip1 = points[i + 1].positions;
-
-		const T currAngle = getLineAngle(mi, mip1);
-		T deltaAngle = currAngle - prevAngle;
-		if (deltaAngle < -M_PI)
-		{
-			deltaAngle += 2.0 * M_PI;
-		}
-		else if (deltaAngle > M_PI)
-		{
-			deltaAngle -= 2.0 * M_PI;
-		}
-		const T angle = angles::normalize_angle_positive(prevAngle + deltaAngle / 2.0);
-
-		const T currLength = hypot(mip1[0] - mi[0], mip1[1] - mi[1]);
-		const T currRotLength = mip1[2] - mi[2];
-
-		// Adding a scaling factor here controlling the velocity
-		// at the waypoints.  Bigger than 1 ==> curvier path with
-		// higher speeds.  Less than 1 ==> tigher turns to stay
-		// closer to straight paths.
-		const T length = std::min(prevLength, currLength) * optParams[i].lengthScale_ + optParams[i].length_;
-		const T rotLength = (prevRotLength + currRotLength) / 2.0 * optParams[i].rotLengthScale_ + optParams[i].rotLength_;
+		auto &state = initSplinePoints[i].state;
+		const WaypointLine<T> currLine(state, initSplinePoints[i + 1].state);
 
 		// Don't overwrite requested input velocities
-		if (points[i].velocities.empty())
+		if (points[i].velocities.size() >= nJoints)
 		{
-			initSplinePoints[i].state[0].velocity = length * cos(angle);
+			setRequestedTangent(points[i], std::min(prevLine.combined, currLine.combined), optParams[i].lengthScale_, state);
 		}
 		else
 		{
-			initSplinePoints[i].state[0].velocity = points[i].velocities[0];
+			// Adding a scaling factor here controlling the velocity
+			// at the waypoints.  Bigger ==> curvier path with
+			// higher speeds.  Smaller ==> tigher turns to stay
+			// closer to straight paths.
+			const T length = std::min(prevLine.length, currLine.length) * optParams[i].lengthScale_;
+			state[0].velocity = length * (prevLine.dirX + currLine.dirX) / 2.0;
+			state[1].velocity = length * (prevLine.dirY + currLine.dirY) / 2.0;
+
+			// Same idea in 1-D for rotation. Keep turning through the waypoint only if
+			// the rotation continues in the same direction. Otherwise this is the
+			// furthest the robot turns, so going past it would be a wobble.
+			T rotLength = 0.0;
+			if (prevLine.rotation * currLine.rotation > 0)
+			{
+				rotLength = (fabs(prevLine.rotation) < fabs(currLine.rotation)) ? prevLine.rotation : currLine.rotation;
+			}
+			state[2].velocity = rotLength * optParams[i].rotLengthScale_;
 		}
 
-		if (points[i].velocities.size() <= 1)
-		{
-			initSplinePoints[i].state[1].velocity = length * sin(angle);
-		}
-		else
-		{
-			initSplinePoints[i].state[1].velocity = points[i].velocities[1];
-		}
-
-		if (points[i].velocities.size() <= 2)
-		{
-			initSplinePoints[i].state[2].velocity = rotLength;
-		}
-		else
-		{
-			initSplinePoints[i].state[2].velocity = points[i].velocities[2];
-		}
-
-		if (optParams[i].deltaVMagnitude_)
-		{
-			initSplinePoints[i].state[0].velocity += optParams[i].deltaVMagnitude_ * cos(angle + optParams[i].deltaVDirection_);
-			initSplinePoints[i].state[1].velocity += optParams[i].deltaVMagnitude_ * sin(angle + optParams[i].deltaVDirection_);
-		}
-#if 0
-		ROS_INFO_STREAM_FILTER(&messageFilter, "prevAngle " << prevAngle << " prevLength " << prevLength);
-		ROS_INFO_STREAM_FILTER(&messageFilter, "currAngle " << currAngle << " currLength " << currLength);
-		ROS_INFO_STREAM_FILTER(&messageFilter, "currAngle - prevAngle = " << currAngle - prevAngle << " angles::normalize_angle_positive(currAngle - prevAngle) = " << angles::normalize_angle_positive(currAngle - prevAngle));
-		ROS_INFO_STREAM_FILTER(&messageFilter, "angle " << angle << " length " << length);
-#endif
 		// Update for next step
-		prevAngle = currAngle;
-		prevLength = currLength;
+		prevLine = currLine;
 	}
-	// Save some typing
-	auto &pb = initSplinePoints.back();
-	const auto opb = optParams.back();
-	// prevAngle after exiting the loop is the direction from the 2nd to last to the
-	// last point.  Decompose the optParms dv magnitude into x and y components
-	// and set it here.
-	// TODO - this overwrites the previous values, which might be weird if users specified
-	// a final velocity?
-	pb.state[0].velocity = opb.deltaVMagnitude_ * cos(prevAngle + opb.deltaVDirection_); // x
-	pb.state[1].velocity = opb.deltaVMagnitude_ * sin(prevAngle + opb.deltaVDirection_); // y
-	pb.state[2].velocity = 0; // theta TODO : anything to do here?
-	//ROS_INFO_STREAM("pb.velocities = " << pb.state[0].velocity << ", " << pb.state[1].velocity << " opb.deltaVMagnitude_= " << opb.deltaVMagnitude_
-			//<< " opb.deltaVDirection_=" << opb.deltaVDirection_);
+
+	auto &endState = initSplinePoints.back().state;
+	const auto &endOptParams = optParams.back();
+	if (endOptParams.optimizeDeltaV())
+	{
+		// Optimizer picks the final velocity. deltaVDirection_ is relative to the
+		// direction from the 2nd to last to the last point.  Like any other
+		// velocity, only the direction matters here
+		const T angle = atan2(prevLine.dirY, prevLine.dirX) + endOptParams.deltaVDirection_;
+		const T length = prevLine.length * endOptParams.lengthScale_;
+		endState[0].velocity = length * cos(angle);
+		endState[1].velocity = length * sin(angle);
+		endState[2].velocity = 0;
+	}
+	else
+	{
+		setRequestedTangent(points.back(), prevLine.combined, endOptParams.lengthScale_, endState);
+	}
 
 	// Guess for acceleration term is explained in
 	// http://www2.informatik.uni-freiburg.de/~lau/students/Sprunk2008.pdf
@@ -484,108 +397,58 @@ bool generateSpline(const std::vector<trajectory_msgs::JointTrajectoryPoint> &po
 	// First and last point don't have a prev / next point
 	// to connect to, so just grab the 2nd derivitave off
 	// the point they are adjacent to
-	setFirstLastPointAcceleration(points[0].accelerations,
-			initSplinePoints[1].state,
-			initSplinePoints[0].state,
-			initSplinePoints[0].state);
-
-	const size_t last = points.size() - 1;
-	setFirstLastPointAcceleration(points[last].accelerations,
-			initSplinePoints[last-1].state,
-			initSplinePoints[last].state,
-			initSplinePoints[last].state);
-
+	//
 	// For interior points, weight the average of the
 	// 2nd derivative of each of the pretend cubic
 	// splines and use them as the acceleration for
 	// the to-be-generated quintic spline.
-	for (size_t i = 1; i < (points.size() - 1); i++)
+	const size_t last = points.size() - 1;
+	for (size_t i = 0; i <= last; i++)
 	{
+		auto &state = initSplinePoints[i].state;
+
+		// Don't overwrite requested input accelerations
 		if (points[i].accelerations.size() >= nJoints)
 		{
 			for (size_t j = 0; j < nJoints; j++)
 			{
-				initSplinePoints[i].state[j].acceleration = points[i].accelerations[j];
+				state[j].acceleration = points[i].accelerations[j];
+			}
+			continue;
+		}
+		if (i == 0)
+		{
+			for (size_t j = 0; j < nJoints; j++)
+			{
+				state[j].acceleration = cubicStartAcceleration(state[j], initSplinePoints[1].state[j]);
+			}
+			continue;
+		}
+		if (i == last)
+		{
+			for (size_t j = 0; j < nJoints; j++)
+			{
+				state[j].acceleration = cubicEndAcceleration(initSplinePoints[last - 1].state[j], state[j]);
 			}
 			continue;
 		}
 
-		const T Ax = initSplinePoints[i-1].state[0].position;
-		const T Ay = initSplinePoints[i-1].state[1].position;
-		const T At = initSplinePoints[i-1].state[2].position;
-		const T tAx = initSplinePoints[i-1].state[0].velocity;
-		const T tAy = initSplinePoints[i-1].state[1].velocity;
-		const T tAt = initSplinePoints[i-1].state[2].velocity;
+		// Weighting factors. These keep long segments from deforming short ones. Do
+		// this separately for x-y and rotation. Otherwise, e.g. a long drive
+		// followed by a turn in place would push the robot sideways while it turns.
+		const WaypointLine<T> ab(initSplinePoints[i - 1].state, state);
+		const WaypointLine<T> bc(state, initSplinePoints[i + 1].state);
+		// Everything is 0 if all 3 points are in the same place, so the weight doesn't matter
+		const auto weight = [](const T dab, const T dbc) { return ((dab + dbc) > 0) ? (dbc / (dab + dbc)) : 0.5; };
+		const T xyAlpha = weight(ab.length, bc.length);
+		const T rotAlpha = weight(fabs(ab.rotation), fabs(bc.rotation));
 
-		const T Bx = initSplinePoints[i].state[0].position;
-		const T By = initSplinePoints[i].state[1].position;
-		const T Bt = initSplinePoints[i].state[2].position;
-		const T tBx = initSplinePoints[i].state[0].velocity;
-		const T tBy = initSplinePoints[i].state[1].velocity;
-		const T tBt = initSplinePoints[i].state[2].velocity;
-
-		const T Cx = initSplinePoints[i+1].state[0].position;
-		const T Cy = initSplinePoints[i+1].state[1].position;
-		const T Ct = initSplinePoints[i+1].state[2].position;
-		const T tCx = initSplinePoints[i+1].state[0].velocity;
-		const T tCy = initSplinePoints[i+1].state[1].velocity;
-		const T tCt = initSplinePoints[i+1].state[2].velocity;
-
-		// L2 distance between A and B
-		const T dab = hypot(Bx - Ax, By - Ay, rotationToLinear(Bt - At));
-		// L2 distance between B and C
-		const T dbc = hypot(Cx - Bx, Cy - By, rotationToLinear(Ct - Bt));
-
-		// Weighting factors
-		const T alpha = dbc / (dab + dbc);
-		const T beta  = dab / (dab + dbc);
-
-		const T xaccel = alpha * ( 6.0 * Ax + 2.0 * tAx + 4.0 * tBx - 6.0 * Bx) +
-						 beta  * (-6.0 * Bx - 4.0 * tBx - 2.0 * tCx + 6.0 * Cx);
-		const T yaccel = alpha * ( 6.0 * Ay + 2.0 * tAy + 4.0 * tBy - 6.0 * By) +
-						 beta  * (-6.0 * By - 4.0 * tBy - 2.0 * tCy + 6.0 * Cy);
-		const T taccel = alpha * ( 6.0 * At + 2.0 * tAt + 4.0 * tBt - 6.0 * Bt) +
-						 beta  * (-6.0 * Bt - 4.0 * tBt - 2.0 * tCt + 6.0 * Ct);
-
-		// Don't overwrite requested input accelerations
-		if (points[i].accelerations.empty())
+		for (size_t j = 0; j < nJoints; j++)
 		{
-			initSplinePoints[i].state[0].acceleration = xaccel;
+			const T alpha = (j < 2) ? xyAlpha : rotAlpha;
+			state[j].acceleration = alpha * cubicEndAcceleration(initSplinePoints[i - 1].state[j], state[j]) +
+									(1.0 - alpha) * cubicStartAcceleration(state[j], initSplinePoints[i + 1].state[j]);
 		}
-		else
-		{
-			initSplinePoints[i].state[0].acceleration = points[i].accelerations[0];
-		}
-		if (points[i].accelerations.size() <= 1)
-		{
-			initSplinePoints[i].state[1].acceleration = yaccel;
-		}
-		else
-		{
-			initSplinePoints[i].state[1].acceleration = points[i].accelerations[1];
-		}
-		if (points[i].accelerations.size() <= 2)
-		{
-			initSplinePoints[i].state[2].acceleration = taccel;
-		}
-		else
-		{
-			initSplinePoints[i].state[2].acceleration = points[i].accelerations[2];
-		}
-
-#if 0
-		ROS_INFO_STREAM("dab = " << dab << " dbc = " << dbc);
-		ROS_INFO_STREAM("xaccel = " << xaccel << " yaccel = " << yaccel << " taccel = " << taccel);
-		ROS_INFO_STREAM("Ax = " << Ax << " tAx = " << tAx <<
-						" Bx = " << Bx << " tBx = " << tBx <<
-						" Cx = " << Cx << " tCx = " << tCx);
-		ROS_INFO_STREAM("Ay = " << Ay << " tAy = " << tAy <<
-						" By = " << By << " tBy = " << tBy <<
-						" Cy = " << Cy << " tCy = " << tCy);
-		ROS_INFO_STREAM("At = " << At << " tAt = " << tAt <<
-						" Bt = " << Bt << " tBt = " << tBt <<
-						" Ct = " << Ct << " tCt = " << tCt);
-#endif
 	}
 
 	//ROS_WARN_STREAM("----  trajectory---- ");
@@ -632,234 +495,154 @@ T pointToLineSegmentDistance(const std::array<T, 2> &v, const std::array<T, 2> &
 	return hypot(px - projectionX, py - projectionY);
 }
 
-// Use Simpson's rule to estimate arc length between start and
-// and time.  Function is combining dx and dy into a length,
-// so use hypot(dx,dy) as the function being evaluated.
-// Get the upper bound of the error as well - this lets
-// us know if the estimate is within the bounds specified
-// for calculating the estimate.
+// Rate of change of path length vs. spline time, for a time inside segment seg.
+// This is the function which is integrated to get the length of the path.
 template <class T, size_t O>
-void simpsonsRule(T &estimate, T &error,
-				  const T startT, const T endT,
-				  const typename Segment<T, O>::SplineCoefficients &xStartCoefs,
-				  const typename Segment<T, O>::SplineCoefficients &yStartCoefs,
-				  const typename Segment<T, O>::SplineCoefficients &oStartCoefs,
-				  const typename Segment<T, O>::SplineCoefficients &xEndCoefs,
-				  const typename Segment<T, O>::SplineCoefficients &yEndCoefs,
-				  const typename Segment<T, O>::SplineCoefficients &oEndCoefs,
-				  const T startXdot, const T startYdot, const T startOdot,
-				  const T midXdot, const T midYdot, const T midOdot,
-				  const T endXdot, const T endYdot, const T endOdot)
+T sampleLengthDot(const Trajectory<T, O> &trajectory, const size_t seg, const T time)
 {
-	const T periodT = endT - startT;
-	estimate = periodT / 6.0 * (hypot(startXdot, startYdot, startOdot) + 4.0 * hypot(midXdot, midYdot, midOdot) + hypot(endXdot, endYdot, endOdot));
-
-	const T periodTOver2 = periodT / 2.0;
-	const T periodTOver2Squared = periodTOver2 * periodTOver2;
-	const T periodTOver2Fifth = periodTOver2Squared * periodTOver2Squared * periodTOver2;
-	//const T commonErrorTerm = (1.0/90.0) * pow(periodT / 2.0, 5.0);
-	const T commonErrorTerm = (1.0/90.0) * periodTOver2Fifth;
-	// Error term is a line (mx+b) so min/max is going to be at one end
-	// or the other.
-	const T startError = hypot(120.0 * xStartCoefs[5] * startT + 24.0 * xStartCoefs[4],
-							   120.0 * yStartCoefs[5] * startT + 24.0 * yStartCoefs[4],
-							   120.0 * oStartCoefs[5] * startT + 24.0 * oStartCoefs[4]);
-	const T endError = hypot(120.0 * xEndCoefs[5] * endT + 24.0 * xEndCoefs[4],
-							 120.0 * yEndCoefs[5] * endT + 24.0 * yEndCoefs[4],
-							 120.0 * oEndCoefs[5] * endT + 24.0 * oEndCoefs[4]);
-
-	error = commonErrorTerm * std::max(startError, endError);
+	T xDot;
+	T yDot;
+	T oDot;
+	trajectory[0][seg].sampleVelocity(time, xDot);
+	trajectory[1][seg].sampleVelocity(time, yDot);
+	trajectory[2][seg].sampleVelocity(time, oDot);
+	return combinedLength(xDot, yDot, oDot);
 }
 
-// Recursive function to get arc length of x/y path using
+// Use Simpson's rule to estimate arc length over a period of
+// time given the rate of change of the length at the start, middle and end
+template <class T>
+T simpsonsRule(const T periodT, const T startDot, const T midDot, const T endDot)
+{
+	return periodT / 6.0 * (startDot + 4.0 * midDot + endDot);
+}
+
+// Recursive function to get arc length of x/y/rotation path using
 // subdivision.
-// Basic algorithm breaks the segment into two halves. If the
+// Basic algorithm breaks the time period into two halves. If the
 // estimated length of the two halves is close enough to the length
-// estimated for the full length of the segment, assume the algorithm
+// estimated for the full period, assume the algorithm
 // has converged and keep that result (use the two halves since they're
 // likely more accurate).
-// If the sum of the halves are too far off from the total length
+// If the halves are too far off from the total length
 // recursively call the function on the first and second halves.
-// Returns points, a vector of points defining the
+// All of the times have to be inside spline segment seg.
+// Adds to points, a vector of points defining the
 // arclength curve
 template <class T, size_t O>
 bool getPathSegLength(std::vector<InitSplinePoints<T, 1>> &points,
 		const Trajectory<T, O> &trajectory,
 		T &totalLength,
-		typename TrajectoryPerJoint<T, O>::const_iterator startXIt,
-		typename TrajectoryPerJoint<T, O>::const_iterator startYIt,
-		typename TrajectoryPerJoint<T, O>::const_iterator startOIt,
-		typename TrajectoryPerJoint<T, O>::const_iterator endXIt,
-		typename TrajectoryPerJoint<T, O>::const_iterator endYIt,
-		typename TrajectoryPerJoint<T, O>::const_iterator endOIt,
+		const size_t seg,
 		const T startTime,
 		const T endTime,
-		const T startXdot,
-		const T startYdot,
-		const T startOdot,
-		const T endXdot,
-		const T endYdot,
-		const T endOdot)
+		const T startDot,
+		const T midDot,
+		const T endDot,
+		const size_t depth)
 {
 	const T midTime = (startTime + endTime) / 2.0;
+	const T halfPeriod = midTime - startTime;
+	// Midpoint of each of the halves
+	const T firstMidDot = sampleLengthDot(trajectory, seg, (startTime + midTime) / static_cast<T>(2.0));
+	const T secondMidDot = sampleLengthDot(trajectory, seg, (midTime + endTime) / static_cast<T>(2.0));
 
-	// TODO : Perhaps a check on dT being too small?
-
-	// Simpson's rule needs the provided start and end values and
-	// also one at the midpoint. Grab the midpoint values here
-	T midXdot;
-	const auto midXIt = sampleVelocity(trajectory[0], midTime, midXdot);
-	if (midXIt == trajectory[0].cend())
+	const T firstHalf = simpsonsRule(halfPeriod, startDot, firstMidDot, midDot);
+	const T secondHalf = simpsonsRule(halfPeriod, midDot, secondMidDot, endDot);
+	// Simpson's rule approximates the curve with a parabola. Without the fabs() this
+	// is the length of the two halves minus the length estimated from only the start,
+	// middle and end, as a sum of how far off that parabola is in the middle of each half.
+	// Rotation reversing direction makes a sharp corner in the curve. There, the
+	// errors of the two halves can hide each other, so add up the magnitudes instead.
+	const T error = (endTime - startTime) / 3.0 *
+					(fabs(firstMidDot - (3.0 * startDot + 6.0 * midDot - endDot) / 8.0) +
+					 fabs(secondMidDot - (3.0 * endDot + 6.0 * midDot - startDot) / 8.0));
+	if (!std::isfinite(error))
 	{
-		ROS_ERROR_STREAM("base_trajectory : could not sample mid xState at time " << midTime);
+		ROS_ERROR_STREAM("base_trajectory : path length is not finite between times " << startTime << " and " << endTime);
 		return false;
 	}
-	const auto itOffset = midXIt - trajectory[0].cbegin();
 
-	T midYdot;
-	const auto midYIt = trajectory[1].cbegin() + itOffset;
-	midYIt->sampleVelocity(midTime, midYdot);
-
-	T midOdot;
-	const auto midOIt = trajectory[2].cbegin() + itOffset;
-	midOIt->sampleVelocity(midTime, midOdot);
-	midOdot = 0; // TODO - this breaks linear path distance, not sure why rotationToLinear(midOdot);
-
-	T estimate;
-	T error;
-
-	simpsonsRule<T, O>(estimate, error,
-				 startTime, endTime,
-				 startXIt->getCoefs(), startYIt->getCoefs(), startOIt->getCoefs(),
-				 endXIt->getCoefs(), endYIt->getCoefs(), endOIt->getCoefs(),
-				 startXdot, startYdot, startOdot,
-				 midXdot, midYdot, midOdot,
-				 endXdot, endYdot, endOdot);
-	//ROS_INFO_STREAM_FILTER(&messageFilter, "simpsonsRule : startTime = " << startTime << " endTime = " << endTime << " error = " << error);
-
-	// If the error magnitude is less than epsilon,
-	// use this approximation for the arcLength from
-	// start to end
-	if (fabs(error) < static_cast<T>(segLengthEpsilon))
+	// Always split a few times. Rotation reversing direction between two of the points
+	// checked wouldn't show up in the error at all. The max depth is just a limit for unreasonable epsilon values
+	constexpr size_t MIN_DEPTH = 2;
+	constexpr size_t MAX_DEPTH = 10;
+	if ((depth >= MAX_DEPTH) || ((depth >= MIN_DEPTH) && (error < static_cast<T>(segLengthEpsilon))))
 	{
-		totalLength += estimate;
-		points.push_back(InitSplinePoints<T,1>());
-		points.back().state[0].position = totalLength;
-		points.back().time_from_start = endTime;
+		const auto addPoint = [&](const T length, const T time, const T lengthDot)
+		{
+			totalLength += length;
+			points.push_back(InitSplinePoints<T,1>());
+			points.back().state[0].position = totalLength;
+			points.back().state[0].velocity = lengthDot;
+			points.back().time_from_start = time;
+		};
+		addPoint(firstHalf, midTime, midDot);
+		addPoint(secondHalf, endTime, endDot);
 		return true;
 	}
 
 	// Otherwise, split segment in half
 	// and recursively calculate the length of each half.
-	if (!getPathSegLength(points, trajectory, totalLength,
-						  startXIt, startYIt, startOIt,
-						  midXIt, midYIt, midOIt,
-						  startTime, midTime,
-						  startXdot, startYdot, startOdot,
-						  midXdot, midYdot, midOdot))
-	{
-		return false;
-	}
-	if (!getPathSegLength(points, trajectory, totalLength,
-						  midXIt, midYIt, midOIt,
-						  endXIt, endYIt, endOIt,
-						  midTime, endTime,
-						  midXdot, midYdot, midOdot,
-						  endXdot, endYdot, endOdot))
-	{
-		return false;
-	}
-	return true;
+	return getPathSegLength(points, trajectory, totalLength, seg,
+							startTime, midTime,
+							startDot, firstMidDot, midDot, depth + 1) &&
+		   getPathSegLength(points, trajectory, totalLength, seg,
+							midTime, endTime,
+							midDot, secondMidDot, endDot, depth + 1);
 }
 
 template <class T>
 bool getPathLength(ArcLengthTrajectory<T> &arcLengthTrajectory,
 				   const XYTTrajectory<T> &trajectory)
 {
-	// Get initial conditions for getPathSegLength call
-	// for this particular segment
-	T startXdot;
-	const auto startXIt = sampleVelocity(trajectory[0], 0, startXdot);
-	if (startXIt == trajectory[0].cend())
-	{
-		ROS_ERROR_STREAM("base_trajectory : could not sample initial xState 0");
-		return false;
-	}
-
-	T startYdot;
-	const auto startYIt = sampleVelocity(trajectory[1], 0, startYdot);
-	if (startYIt == trajectory[1].cend())
-	{
-		ROS_ERROR_STREAM("base_trajectory : could not sample initial yState 0");
-		return false;
-	}
-
-	T startOdot;
-	const auto startOIt = sampleVelocity(trajectory[2], 0, startOdot);
-	if (startOIt == trajectory[2].cend())
-	{
-		ROS_ERROR_STREAM("base_trajectory : could not sample initial oState 0");
-		return false;
-	}
-	startOdot = 0; // TODO - this breaks linear path distance, not sure why rotationToLinear(startOdot);
-
-	const T endTime = trajectory[0].back().endTime();
-	T endXdot;
-	const auto endXIt = sampleVelocity(trajectory[0], endTime, endXdot);
-	if (endXIt == trajectory[0].cend())
-	{
-		ROS_ERROR_STREAM("base_trajectory : could not sample initial xState end");
-		return false;
-	}
-	T endYdot;
-	const auto endYIt = sampleVelocity(trajectory[1], endTime, endYdot);
-	if (endYIt == trajectory[1].cend())
-	{
-		ROS_ERROR_STREAM("base_trajectory : could not sample initial yState end");
-		return false;
-	}
-	T endOdot;
-	const auto endOIt = sampleVelocity(trajectory[2], endTime, endOdot);
-	if (endOIt == trajectory[2].cend())
-	{
-		ROS_ERROR_STREAM("base_trajectory : could not sample initial oState end");
-		return false;
-	}
-	endOdot = 0; // TODO - this breaks linear path distance, not sure why rotationToLinear(endOdot);
-
 	T totalLength = 0.0;
 
 	// Start with initial position 0 at time 0
-	std::vector<InitSplinePoints<T, 1>> points;
+	static std::vector<InitSplinePoints<T, 1>> points;
+	points.clear();
 	points.push_back(InitSplinePoints<T,1>());
 	points[0].state[0].position = 0.;
+	points[0].state[0].velocity = sampleLengthDot(trajectory, 0, trajectory[0][0].startTime());
 	points[0].time_from_start = 0.;
 
-	if (!getPathSegLength(points, trajectory, totalLength,
-			startXIt, startYIt, startOIt,
-			endXIt, endYIt, endOIt,
-			static_cast<T>(0), endTime, // start, end time
-			startXdot, startYdot, startOdot,
-			endXdot, endYdot, endOdot))
+	// Each spline segment is a different polynomial, so handle them one at a time
+	for (size_t seg = 0; seg < trajectory[0].size(); seg++)
 	{
+		const T startTime = trajectory[0][seg].startTime();
+		const T endTime = trajectory[0][seg].endTime();
+		if (!getPathSegLength(points, trajectory, totalLength, seg,
+							  startTime, endTime,
+							  sampleLengthDot(trajectory, seg, startTime),
+							  sampleLengthDot(trajectory, seg, (startTime + endTime) / static_cast<T>(2.0)),
+							  sampleLengthDot(trajectory, seg, endTime), 0))
+		{
+			return false;
+		}
+	}
+
+	// Roundoff error leaves a tiny length even if all of the points are at the same place
+	constexpr T MIN_PATH_LENGTH = 1.0e-9;
+	if (totalLength < MIN_PATH_LENGTH)
+	{
+		ROS_ERROR_STREAM("base_trajectory : path has no length, all points are at the same position and orientation");
 		return false;
 	}
 
 	// Create a path between each of these length/time
 	// coordinates using cubic splines to interpolate
-	// between each point
+	// between each point. The velocities are the real slopes of the
+	// arc length curve. Limiting them to 3x the average slope of the intervals on
+	// either side guarantees that the curve never goes backwards.
 	if constexpr (ARCLENGTH_TRAJECTORY_ORDER > 1)
 	{
-		points[0].state[0].velocity = 0;
-		T prevLength = fabs(points[1].state[0].position - points[0].state[0].position);
-		for (size_t i = 1; i < (points.size() - 1); i++)
+		for (size_t i = 1; i < points.size(); i++)
 		{
-			const T currLength = fabs(points[i+1].state[0].position - points[i].state[0].position);
-
-			points[i].state[0].velocity = std::min(prevLength, currLength);
-			prevLength = currLength;
+			const T maxSlope = 3.0 * (points[i].state[0].position - points[i - 1].state[0].position) /
+							   (points[i].time_from_start - points[i - 1].time_from_start);
+			points[i - 1].state[0].velocity = std::min(points[i - 1].state[0].velocity, maxSlope);
+			points[i].state[0].velocity = std::min(points[i].state[0].velocity, maxSlope);
 		}
-		points.back().state[0].velocity = 0;
 	}
 
 	//ROS_WARN_STREAM("----  arcLengthTrajectory ---- ");
@@ -879,6 +662,7 @@ template <class T>
 void pathDistanceWorker(std::vector<T> &arcSegCostsPathDistance,
 						const std::vector<Kinematics<T>> &kinematics,
 						const std::vector<T> &equalArcLengthTimes,
+						const std::vector<T> &deltaS,
 						const XYTTrajectory<T> &trajectory,
 						const std::vector<SegmentState<T>> &xStates,
 						const std::vector<SegmentState<T>> &yStates)
@@ -917,8 +701,60 @@ void pathDistanceWorker(std::vector<T> &arcSegCostsPathDistance,
 		//		" x: " << xPos << " y: " << yPos);
 		//
 		// Add a large penalty for exceeding the distance allowed
-		// for this particular part of the path
-		arcSegCostsPathDistance[i] = expf(static_cast<T>(25.0) * ((distanceToPathMidpoint / kinematics[i].getPathLimitDistance()) - static_cast<T>(0.9)));
+		// for this particular part of the path. It starts at 90% of the limit and
+		// increases smoothly from there, so the optimizer has a slope to follow
+		// no matter how far past the limit the path is. Weighting by distance
+		// travelled makes it independent of the number of samples - at the limit
+		// it is 1 second per meter driven.
+		constexpr T PATH_DISTANCE_COST_WEIGHT = 100.0;
+		const auto excess = std::max(static_cast<T>(0.0), (distanceToPathMidpoint / kinematics[i].getPathLimitDistance()) - static_cast<T>(0.9));
+		arcSegCostsPathDistance[i] = PATH_DISTANCE_COST_WEIGHT * excess * excess * deltaS[i];
+	}
+}
+
+// Get the direction the robot is moving, as the rate of change of x, y and rotation (converted
+// to linear distance) vs. path length. Multiplying this by the speed along
+// the path gives the velocity of the robot.
+// directions[i] is the average between samples i - 1 and i. The first and last
+// entries are the directions at the very start and end of the path.
+template <class T>
+void getDirections(std::vector<std::array<T, 3>> &directions,
+				   const std::vector<SegmentState<T>> &xStates,
+				   const std::vector<SegmentState<T>> &yStates,
+				   const std::vector<SegmentState<T>> &tStates)
+{
+	const size_t last = xStates.size();
+	directions.resize(last + 1);
+	// Returns false if there's no movement, and so no direction
+	const auto setDirection = [&](const size_t i, const T dx, const T dy, const T dTheta)
+	{
+		constexpr T MIN_LENGTH = 1.0e-9;
+		const T length = combinedLength(dx, dy, dTheta);
+		if (length > MIN_LENGTH)
+		{
+			directions[i] = {dx / length, dy / length, rotationToLinear(dTheta) / length};
+			return true;
+		}
+		return false;
+	};
+	for (size_t i = 1; i < last; i++)
+	{
+		if (!setDirection(i, xStates[i].position - xStates[i - 1].position,
+							 yStates[i].position - yStates[i - 1].position,
+							 tStates[i].position - tStates[i - 1].position))
+		{
+			directions[i] = (i > 1) ? directions[i - 1] : std::array<T, 3>{0, 0, 0};
+		}
+	}
+	// The spline velocity is 0 for a path which starts or ends at rest. In
+	// that case the robot can start off in any direction
+	if (!setDirection(0, xStates[0].velocity, yStates[0].velocity, tStates[0].velocity))
+	{
+		directions[0] = directions[1];
+	}
+	if (!setDirection(last, xStates.back().velocity, yStates.back().velocity, tStates.back().velocity))
+	{
+		directions[last] = directions[last - 1];
 	}
 }
 
@@ -939,6 +775,13 @@ struct SegCosts
 // equalArcLengthTimes is a vector of times. Each entry is the time
 // of an equally-spaced sample from arcLengthTrajectory. That is
 // sample i is arclength d away from both samples i-1 and i+1 for all i.
+//
+// All of the arc lengths and also vTrans include rotation - see combinedLength().
+// To get the actual motion of the robot at a sample from vTrans, multiply it by the
+// spline velocity of x, y and theta divided by combinedLength() of those 3.
+//
+// points are the waypoints requested for the path. The requested velocities at the
+// first and last ones are the speed at the start and end of the velocity profile.
 //#define VERBOSE_EVALUATE_TRAJECTORY
 template <class T>
 bool evaluateTrajectory(T &cost,
@@ -949,7 +792,8 @@ bool evaluateTrajectory(T &cost,
 						const XYTTrajectory<T> &trajectory,
 						const geometry_msgs::TransformStamped &pathToMapTransform,
 						SampleTrajectoryImplCpu<T> &sampleTrajectory,
-						const OptParamsList<T> &optParams)
+						const OptParamsList<T> &optParams,
+						const std::vector<trajectory_msgs::JointTrajectoryPoint> &points)
 {
 	// arcLengthTrajectory takes in a time and returns the x-y-theta distance
 	// traveled up to that time.
@@ -979,34 +823,13 @@ bool evaluateTrajectory(T &cost,
 				<< ", position = " << equalArcLengthPositions[i]);
 #endif
 
-	// Init translational velocity from requested starting x&y&rotational velocities
-	// There's lots of sqrt(vel) followed by equations which use vel^2
-	// so use an optimization where, until then end of the process,
-	// vTrans is actually vTrans^2.
-	vTrans.clear();
-
-	const auto xStartVel = xStates[0].velocity;
-	const auto yStartVel = yStates[0].velocity;
-	const auto tStartVel = rotationToLinear(tStates[0].velocity);
-	vTrans.push_back(xStartVel * xStartVel + yStartVel * yStartVel + tStartVel * tStartVel);
-
-	// Add 0th entries for arrays so indices line up with equalArcLengthTimes
+	// Add 0th entry so indices line up with equalArcLengthTimes
 	// Starting at arclength 0
 	static std::vector<T> deltaS;   // change in position along spline for each step
 	deltaS.resize(equalArcLengthTimes.size());
 	deltaS[0] = 0;
-
-	std::vector<Kinematics<T>> kinematics;
-	kinematics.emplace_back(kinematicConstraints.getKinematics(0,0));
-
-	static std::vector<T> arcSegCostsObstacles;
-	obstacleCalculator->calculateCosts(arcSegCostsObstacles, pathToMapTransform, xStates, yStates);
-
 	for (size_t i = 1; i < equalArcLengthTimes.size(); i++)
 	{
-		const auto seg = arcLengthTimeToSegTime(equalArcLengthTimes, i);
-		//ROS_INFO_STREAM_FILTER(&messageFilter, "processing index " << i << " t=" << equalArcLengthTimes[i] <<" seg=" << seg);
-
 		// Save distance between prev and current position for this timestep
 		// This should be nearly constant between points, but
 		// get the exact value for each to be more precise
@@ -1014,7 +837,22 @@ bool evaluateTrajectory(T &cost,
 #ifdef VERBOSE_EVALUATE_TRAJECTORY
 		//ROS_INFO_STREAM("deltaS[" << i << "]=" << deltaS[i]);
 #endif
+	}
 
+	static std::vector<std::array<T, 3>> directions;
+	getDirections(directions, xStates, yStates, tStates);
+
+	static std::vector<T> arcSegCostsObstacles;
+	obstacleCalculator->calculateCosts(arcSegCostsObstacles, pathToMapTransform, xStates, yStates);
+
+	// There's lots of sqrt(vel) followed by equations which use vel^2
+	// so use an optimization where, until then end of the process,
+	// vTrans is actually vTrans^2.
+	vTrans.clear();
+	std::vector<Kinematics<T>> kinematics;
+	T prevMaxVelSquared = std::numeric_limits<T>::max();
+	for (size_t i = 0; i < equalArcLengthTimes.size(); i++)
+	{
 		const auto xPos = xStates[i].position;
 		const auto yPos = yStates[i].position;
 #ifdef VERBOSE_EVALUATE_TRAJECTORY
@@ -1022,60 +860,66 @@ bool evaluateTrajectory(T &cost,
 #endif
 		kinematics.emplace_back(kinematicConstraints.getKinematics(xPos, yPos));
 
-		// Get curvature for this sample
-		// https://en.wikipedia.org/wiki/Curvature#General_expressions
-		const auto pXdot    = xStates[i].velocity;
-		const auto pXdotdot = xStates[i].acceleration;
-		const auto pYdot    = yStates[i].velocity;
-		const auto pYdotdot = yStates[i].acceleration;
-		const auto pTdot    = rotationToLinear(tStates[i].velocity);
-		const auto pTdotdot = rotationToLinear(tStates[i].acceleration);
-		const auto num =
-				(pTdotdot * pYdot - pYdotdot * pTdot) * (pTdotdot * pYdot - pYdotdot * pTdot) +
-				(pXdotdot * pTdot - pTdotdot * pXdot) * (pXdotdot * pTdot - pTdotdot * pXdot) +
-				(pYdotdot * pXdot - pXdotdot * pYdot) * (pYdotdot * pXdot - pXdotdot * pYdot);
-		const auto denom = pXdot * pXdot + pYdot * pYdot + pTdot * pTdot;
-		T curvature;
-		if (num && denom) // avoid divide by zero
-		{
-			curvature = sqrt(num  / (denom * denom * denom));
-		}
-		else
-		{
-			curvature = 0;
-		}
-#if 0
-#ifdef VERBOSE_EVALUATE_TRAJECTORY
-		ROS_INFO_STREAM_FILTER(&messageFilter, "pXdot = " << pXdot << ", pXdotdot = " << pXdotdot << ", pYdot = " << pYdot << ", pYdotdot = " << pYdotdot
-				<< ", pTdot = " << pTdot << ", pTdotdot = " << pTdotdot << ", num = " << num << ", denom = " << denom);
-#endif
-#endif
-
 		// First pass of vTrans limits by absolute max velocity
 		// and also velocity limited by max centripetal acceleration
-		// Convert rotational velocity to linear velocity needed to
-		// achieve that rotation and include it as part of "translating" through
-		// a 3-d path
+		// The path length includes the motion needed to rotate the robot, so
+		// limiting vTrans to max velocity leaves less speed for
+		// x-y motion while the robot is rotating.
 		const auto &k = kinematics.back();
-		// There's lots of sqrt(vel) followed by equations which use vel^2
-		// so use an optimization where, until then end of the process,
-		// vTrans is actually vTrans^2.
 		vTrans.push_back(k.getMaxVel() * k.getMaxVel());
-		if (curvature != 0) // avoid divide by 0 again
+
+		// With s = path length and v = ds/dt, x-y velocity is dp/ds * v and
+		// x-y acceleration is d2p/ds2 * v^2 + dp/ds * dv/dt.  The second part is limited
+		// by max acceleration and deceleration in the passes below. The first is
+		// the acceleration needed to stay on the path at a constant v.
+		// For a robot which isn't rotating, |d2p/ds2| is the curvature
+		// of the path and this is centripetal acceleration. It also
+		// covers x-y speed changing because the share of v used by rotation does.
+		// The same goes for rotation, where the acceleration to limit is that of the
+		// wheels.
+		// Use the change of direction from before to after the sample as the 2nd derivative.
+		// Unlike evaluating it at just the sample, this can't miss a tight turn between two
+		// samples, and works where the spline stops and turns a corner.
+		const T dx = directions[i + 1][0] - directions[i][0];
+		const T dy = directions[i + 1][1] - directions[i][1];
+		const T xyChange  = sqrt(dx * dx + dy * dy);
+		const T rotChange = fabs(directions[i + 1][2] - directions[i][2]);
+		// Directions are the average for each interval, so this is the distance between the
+		// middle of the two. For the start and end point it's just half of the one interval
+		const T distance = (deltaS[i] + ((i + 1 < deltaS.size()) ? deltaS[i + 1] : 0)) / static_cast<T>(2.0);
+		T maxVelSquared = std::numeric_limits<T>::max();
+		if (xyChange > 0) // avoid divide by zero
 		{
-			vTrans.back() = std::min(vTrans.back(), k.getMaxCentAccel() / curvature);
+			maxVelSquared = k.getMaxCentAccel() * distance / xyChange;
 		}
+		if (rotChange > 0)
+		{
+			maxVelSquared = std::min(maxVelSquared, k.getMaxAccel() * distance / rotChange);
+		}
+		// The change happens somewhere between the previous and next sample, so
+		// the speed has to be below the limit for all 3
+		vTrans[i] = std::min({vTrans[i], maxVelSquared, prevMaxVelSquared});
+		if (i > 0)
+		{
+			vTrans[i - 1] = std::min(vTrans[i - 1], maxVelSquared);
+		}
+		prevMaxVelSquared = maxVelSquared;
 #ifdef VERBOSE_EVALUATE_TRAJECTORY
-		ROS_INFO_STREAM_FILTER(&messageFilter, "vTrans0[" << i << "]=" << equalArcLengthTimes[i] << "," << vTrans[i] << " maxCentAccel = " << k.getMaxCentAccel() << " curvature = " << curvature);
+		ROS_INFO_STREAM_FILTER(&messageFilter, "vTrans0[" << i << "]=" << equalArcLengthTimes[i] << "," << vTrans[i] << " maxCentAccel = " << k.getMaxCentAccel() << " xyChange = " << xyChange << " rotChange = " << rotChange);
 #endif
 	}
 
 	static std::vector<T> arcSegCostsPathDistance;
-	pathDistanceWorker(arcSegCostsPathDistance, kinematics, equalArcLengthTimes, trajectory, xStates, yStates);
+	pathDistanceWorker(arcSegCostsPathDistance, kinematics, equalArcLengthTimes, deltaS, trajectory, xStates, yStates);
 
 	// Forward pass
 	// Start with initial velocity at point 0. Make sure subsequent points'
 	// velocities don't exceed the acceleration limit defined by the kinematic constraints
+	// Both this and the end velocity have to come from the request rather than the spline,
+	// since the spline is in arbitrary time units
+	const auto &startVel = points[0].velocities;
+	const T startSpeed = combinedLength<T>(startVel[0], startVel[1], startVel[2]);
+	vTrans[0] = std::min(vTrans[0], startSpeed * startSpeed);
 	for (size_t i = 1; i < vTrans.size(); i++)
 	{
 		vTrans[i] = std::min(vTrans[i], vTrans[i - 1] + static_cast<T>(2.0) * kinematics[i].getMaxAccel() * deltaS[i]);
@@ -1085,23 +929,40 @@ bool evaluateTrajectory(T &cost,
 	}
 
 	// Backwards pass
-	// Grab lateral velocity from end point as starting condition for backwards iteration
+	// Grab requested velocity at the end point as starting condition for backwards iteration.
+	// Keep the result of the forward pass if the robot can't get up to that speed.
 	// Then iterate backwards through the velocities, limiting them to ones which can
 	// don't exceed the deceleration limit imposed by the kinematic constraints
-	const auto xEndVel = xStates.back().velocity;
-	const auto yEndVel = yStates.back().velocity;
-	const auto tEndVel = rotationToLinear(tStates.back().velocity);
-	vTrans.back() = xEndVel * xEndVel + yEndVel * yEndVel + tEndVel * tEndVel;
+	const auto &endVel = points.back().velocities;
+	const T endSpeed = optParams.back().optimizeDeltaV() ? optParams.back().deltaVMagnitude_
+														 : combinedLength<T>(endVel[0], endVel[1], endVel[2]);
+	vTrans.back() = std::min(vTrans.back(), endSpeed * endSpeed);
 
 #ifdef VERBOSE_EVALUATE_TRAJECTORY
 	ROS_INFO_STREAM_FILTER(&messageFilter, "vTrans2[" << vTrans.size()-1 << "]=" << equalArcLengthTimes[vTrans.size()-1] << "," << vTrans[vTrans.size()-1]);
 #endif
-	for (size_t i = vTrans.size() - 2; i > 0; i--)
+	for (size_t i = vTrans.size() - 1; i-- > 0; ) // up to and including index 0
 	{
 		vTrans[i] = std::min(vTrans[i], vTrans[i + 1] + static_cast<T>(2.0) * kinematics[i].getMaxDecel() * deltaS[i + 1]);
 #ifdef VERBOSE_EVALUATE_TRAJECTORY
 		ROS_INFO_STREAM_FILTER(&messageFilter, "vTrans2[" << i << "]=" << equalArcLengthTimes[i] << "," << vTrans[i]);
 #endif
+	}
+	// The robot is moving at the requested starting speed no matter what, so
+	// go back to that even if it is too fast.  The rest of the profile is what
+	// the robot should be doing to stay on the path and stop in time.
+	const T maxStartSpeed = sqrt(vTrans[0]);
+	if (startSpeed > (maxStartSpeed + static_cast<T>(0.01)))
+	{
+		ROS_WARN_STREAM_FILTER(&messageFilter, "base_trajectory : starting speed of " << startSpeed <<
+				" is too fast to stay on the path, max is " << maxStartSpeed);
+	}
+	vTrans[0] = startSpeed * startSpeed;
+	const T maxEndSpeed = sqrt(vTrans.back());
+	if (!optParams.back().optimizeDeltaV() && (endSpeed > (maxEndSpeed + static_cast<T>(0.01))))
+	{
+		ROS_WARN_STREAM_FILTER(&messageFilter, "base_trajectory : can't reach requested final speed of " << endSpeed <<
+				", max is " << maxEndSpeed);
 	}
 
 	// After all the passes over vTrans are finished, convert from vTrans^2 to vTrans
@@ -1116,7 +977,17 @@ bool evaluateTrajectory(T &cost,
 	remappedTimes.push_back(0);
 	for (size_t i = 1; i < vTrans.size(); i++)
 	{
-		remappedTimes.push_back(remappedTimes.back() + (static_cast<T>(2.0) * deltaS[i]) / (vTrans[i - 1] + vTrans[i]));
+		T deltaT = 0;
+		if ((vTrans[i - 1] + vTrans[i]) > 0)
+		{
+			deltaT = (static_cast<T>(2.0) * deltaS[i]) / (vTrans[i - 1] + vTrans[i]);
+		}
+		else if (deltaS[i] > 0)
+		{
+			// Stopped at both ends. Speed up for the first half of the distance, slow down for the rest
+			deltaT = static_cast<T>(2.0) * sqrt(deltaS[i] / std::min(kinematics[i].getMaxAccel(), kinematics[i].getMaxDecel()));
+		}
+		remappedTimes.push_back(remappedTimes.back() + deltaT);
 		arcSegCostsTime[i] = remappedTimes[i] - remappedTimes[i-1];
 #ifdef VERBOSE_EVALUATE_TRAJECTORY
 		ROS_INFO_STREAM_FILTER(&messageFilter, "deltaS[i] = " << deltaS[i] << " vTrans[i-1] = " << vTrans[i-1] << " vTrans[i] = " << vTrans[i]);
@@ -1147,7 +1018,6 @@ bool evaluateTrajectory(T &cost,
 	segCosts.time           = std::vector<T>(segCostsLength, 0.0);
 	segCosts.obstacles      = std::vector<T>(segCostsLength, 0.0);
 	segCosts.pathDistance   = std::vector<T>(segCostsLength, 0.0);
-	obstacleCalculator->waitForCompletion();
 	for (size_t i = 0; i < equalArcLengthTimes.size(); i++)
 	{
 		// Cost already has time - it was added up to get the final
@@ -1179,6 +1049,11 @@ bool evaluateTrajectory(T &cost,
 	{
 		ROS_INFO_STREAM("time = " << remappedTimes.back() << " cost = " << cost);
 	}
+	if (!std::isfinite(cost))
+	{
+		ROS_ERROR_STREAM("base_trajectory_node : evaluateTrajectory path cost is not finite, time = " << remappedTimes.back());
+		return false;
+	}
 
 #ifdef VERBOSE_EVALUATE_TRAJECTORY
 	for (size_t i = 0; i < optParams.size(); i++)
@@ -1203,19 +1078,28 @@ bool evaluateTrajectory(T &cost,
 // message type
 ros::Publisher local_plan_pub;
 template <class T>
-void trajectoryToSplineResponseMsg(base_trajectory_msgs::GenerateSpline::Response &out_msg,
-								   const nav_msgs::Path &input_position_waypoints_msg,
-								   const nav_msgs::Path &input_velocity_waypoints_msg,
+bool trajectoryToSplineResponseMsg(base_trajectory_msgs::GenerateSpline::Response &out_msg,
 								   const XYTTrajectory<T> &trajectory,
 								   const std::vector<std::string> &jointNames,
 								   const geometry_msgs::TransformStamped &pathToMapTransform,
-								   const OptParamsList<T> &optParams)
+								   const OptParamsList<T> &optParams,
+								   const std::vector<trajectory_msgs::JointTrajectoryPoint> &points)
 {
-	SampleTrajectoryImplCpu<TrajectoryPointType> sampleTrajectory(pathDistBetweenArcLengths, pathDistBetweenArcLengthsEpsilon, midTimeInflation);
+	SampleTrajectoryImplCpu<TrajectoryPointType> sampleTrajectory(pathDistBetweenArcLengths, pathDistBetweenArcLengthsEpsilon);
 	out_msg.orient_coefs.resize(trajectory[0].size());
 	out_msg.x_coefs.resize(trajectory[0].size());
 	out_msg.y_coefs.resize(trajectory[0].size());
 	out_msg.end_points.clear();
+	out_msg.path.poses.clear();
+	out_msg.path_velocity.poses.clear();
+	out_msg.path_acceleration.poses.clear();
+	out_msg.waypointsIdx.clear();
+
+	if (trajectory[0].empty())
+	{
+		ROS_ERROR_STREAM("base_trajectory trajectoryToSplineResponseMsg : empty trajectory");
+		return false;
+	}
 
 	printTrajectory(trajectory, jointNames);
 	const size_t n_joints = jointNames.size();
@@ -1263,52 +1147,41 @@ void trajectoryToSplineResponseMsg(base_trajectory_msgs::GenerateSpline::Respons
 	std::vector<T> equalArcLengthTimes;
 	std::vector<T> remappedTimes;
 	std::vector<T> vTrans;
-	if (!evaluateTrajectory(cost, segCosts, equalArcLengthTimes, remappedTimes, vTrans, trajectory, pathToMapTransform, sampleTrajectory, optParams))
+	if (!evaluateTrajectory(cost, segCosts, equalArcLengthTimes, remappedTimes, vTrans, trajectory, pathToMapTransform, sampleTrajectory, optParams, points))
 	{
 		ROS_ERROR_STREAM("base_trajectory_node trajectoryToSplineResponseMsg : evaluateTrajectory() returned false");
-		return;
+		return false;
 	}
-	out_msg.path.poses.clear();
+	const size_t sampleCount = equalArcLengthTimes.size();
+	if ((sampleCount == 0) || (remappedTimes.size() != sampleCount) || (vTrans.size() != sampleCount))
+	{
+		ROS_ERROR_STREAM("base_trajectory trajectoryToSplineResponseMsg : empty or inconsistent path, " <<
+		                 sampleCount << " samples, " << remappedTimes.size() << " times, " << vTrans.size() << " velocities");
+		return false;
+	}
+	for (size_t i = 0; i < sampleCount; i++)
+	{
+		if (!std::isfinite(equalArcLengthTimes[i]) || !std::isfinite(remappedTimes[i]) || !std::isfinite(vTrans[i]))
+		{
+			ROS_ERROR_STREAM("base_trajectory trajectoryToSplineResponseMsg : non-finite value at sample " << i <<
+			                 " : spline time " << equalArcLengthTimes[i] << " time " << remappedTimes[i] << " velocity " << vTrans[i]);
+			return false;
+		}
+	}
 	out_msg.path.header.stamp = ros::Time::now();
 	out_msg.path.header.frame_id = pathFrameID;
 	out_msg.path_velocity.header = out_msg.path.header;
 	out_msg.path_acceleration.header = out_msg.path.header;
-	double prevRemappedTime = 0;
-	double prevVTrans = 0;
+
+	// x, y, theta positions and velocities for each sample
+	std::vector<std::array<T, 3>> positions(sampleCount);
+	std::vector<std::array<T, 3>> velocities(sampleCount);
+	std::vector<size_t> finiteDifferenceSamples;
 
 	SegmentState<T> xState;
-	auto xIt = sample(trajectory[0], 0, xState);
-	if (xIt == trajectory[0].cend())
-	{
-		ROS_ERROR_STREAM("base_trajectory trajectoryToSplineResponseMsg : could not sample initial X velocity");
-		return;
-	}
-	double prevX = xState.position;
-	double prevXVel = xState.velocity;
-
 	SegmentState<T> yState;
-	auto yIt = sample(trajectory[1], 0, yState);
-	if (yIt == trajectory[1].cend())
-	{
-		ROS_ERROR_STREAM("base_trajectory trajectoryToSplineResponseMsg : could not sample initial Y velocity");
-		return;
-	}
-    double prevY = yState.position;
-	double prevYVel = yState.velocity;
-
 	SegmentState<T> rotState;
-#if 0
-	auto rotIt = sample(trajectory[2], 0, rotState);
-	if (rotIt == trajectory[2].cend())
-	{
-		ROS_ERROR_STREAM("base_trajectory trajectoryToSplineResponseMsg : could not sample initial rotational velocity");
-		return;
-	}
-    double prevRot = angles::normalize_angle(rotState.position);
-	double prevRotVel = rotState.velocity;
-#endif
-
-	for (size_t i = 0; i < equalArcLengthTimes.size(); i++)
+	for (size_t i = 0; i < sampleCount; i++)
 	{
 		geometry_msgs::PoseStamped pose;
 		pose.header.frame_id = pathFrameID;
@@ -1321,158 +1194,101 @@ void trajectoryToSplineResponseMsg(base_trajectory_msgs::GenerateSpline::Respons
 		if (xIt == trajectory[0].cend())
 		{
 			ROS_ERROR_STREAM("base_trajectory trajectoryToSplineResponseMsg : could not sample xState at time " << equalArcLengthTimes[i]);
-			return;
+			return false;
 		}
 
 		auto yIt = sample(trajectory[1], equalArcLengthTimes[i], yState);
 		if (yIt == trajectory[1].cend())
 		{
 			ROS_ERROR_STREAM("base_trajectory trajectoryToSplineResponseMsg : could not sample yState at time " << equalArcLengthTimes[i]);
-			return;
+			return false;
 		}
-
-		int waypointIndex = xIt - trajectory[0].cbegin();
-		out_msg.waypointsIdx.push_back(waypointIndex);
-
-		// Get the angle of the velocity vector at spline time t, add the
-		// average vTrans velocity times dt times the x & y components of the velocity vector
-		// to calculate the new displacement
-		const auto dt = remappedTimes[i] - prevRemappedTime;
-		prevRemappedTime = remappedTimes[i];
-		T dx = 0;
-		T dy = 0;
-		const auto avgXVel = (prevXVel + xState.velocity) / 2.0;
-		const auto avgYVel = (prevYVel + yState.velocity) / 2.0;
-		if ((avgXVel != 0) || (avgYVel != 0))
-		{
-			const auto velocityVectorAngle = atan2(avgYVel, avgXVel);
-			dx = ((vTrans[i] + prevVTrans) / 2.0) * cos(velocityVectorAngle) * dt;
-			dy = ((vTrans[i] + prevVTrans) / 2.0) * sin(velocityVectorAngle) * dt;
-		}
-
-		prevX = pose.pose.position.x = prevX + dx;
-		prevY = pose.pose.position.y = prevY + dy;
-		prevXVel = xState.velocity;
-		prevYVel = yState.velocity;
-
-		pose.pose.position.z = 0;
-
-		prevVTrans = vTrans[i];
 
 		auto rotIt = sample(trajectory[2], equalArcLengthTimes[i], rotState);
 		if (rotIt == trajectory[2].cend())
 		{
 			ROS_ERROR_STREAM("base_trajectory trajectoryToSplineResponseMsg : could not sample rotState at time " << equalArcLengthTimes[i]);
-			return;
+			return false;
 		}
 
-#if 0
-		const auto dRot = ((rotState.velocity + prevRotVel) / 2.0) * dt;
+		int waypointIndex = xIt - trajectory[0].cbegin();
+		out_msg.waypointsIdx.push_back(waypointIndex);
 
-		ROS_INFO_STREAM("time = " << remappedTimes[i] << " prevRotVel = " << prevRotVel << " rotState = " << rotState.position << ", " << rotState.velocity << ", " << rotState.acceleration << " prevRot = " << prevRot << " dt = " << dt << " dRot = " << dRot);
-		prevRotVel = rotState.velocity;
-		const auto thisRotSample =  prevRot + dRot;
-		prevRot += dRot;
-#else
-		const auto thisRotSample = rotState.position;
-#endif
-	
+		positions[i] = {xState.position, yState.position, rotState.position};
+		pose.pose.position.x = xState.position;
+		pose.pose.position.y = yState.position;
+		pose.pose.position.z = 0;
 		tf2::Quaternion tfOrientation;
-		tfOrientation.setRPY(0, 0, angles::normalize_angle(thisRotSample));
+		tfOrientation.setRPY(0, 0, angles::normalize_angle(rotState.position));
 		pose.pose.orientation = tf2::toMsg(tfOrientation);
-
 		out_msg.path.poses.emplace_back(pose);
 
-		if (i == 0)
+		// vTrans is the speed along the path length metric, which includes
+		// rotation. Scale the spline derivatives to get real velocities
+		const T sigmaDot = hypot(xState.velocity, yState.velocity) + rotationToLinear(fabs(rotState.velocity));
+		if (vTrans[i] == 0)
 		{
-			pose.pose.position.x = xState.velocity;
-			pose.pose.position.y = yState.velocity;
-			tfOrientation.setRPY(0, 0, angles::normalize_angle(rotState.velocity));
-			pose.pose.orientation = tf2::toMsg(tfOrientation);
-			out_msg.path_velocity.poses.emplace_back(pose);
-
-			pose.pose.position.x = xState.acceleration;
-			pose.pose.position.y = yState.acceleration;
-			tfOrientation.setRPY(0, 0, angles::normalize_angle(rotState.acceleration));
-			pose.pose.orientation = tf2::toMsg(tfOrientation);
-			out_msg.path_acceleration.poses.emplace_back(pose);
+			velocities[i] = {0, 0, 0};
+		}
+		else if (sigmaDot > 1e-6)
+		{
+			const T scale = vTrans[i] / sigmaDot;
+			velocities[i] = {xState.velocity * scale, yState.velocity * scale, rotState.velocity * scale};
 		}
 		else
 		{
-			const auto &positionPoseI = out_msg.path.poses[i];
-			const auto &positionPoseIm1 = out_msg.path.poses[i -1];
-			pose.pose.position.x = (positionPoseI.pose.position.x - positionPoseIm1.pose.position.x) / dt;
-			pose.pose.position.y = (positionPoseI.pose.position.y - positionPoseIm1.pose.position.y) / dt;
-
-			auto yaw_from_orientiation = [](const geometry_msgs::PoseStamped &pose)
-			{
-				double roll;
-				double pitch;
-				double yaw;
-				const tf2::Quaternion q(pose.pose.orientation.x, pose.pose.orientation.y, pose.pose.orientation.z, pose.pose.orientation.w);
-
-				tf2::Matrix3x3(q).getRPY(roll, pitch, yaw);
-				return yaw;
-			};
-			tfOrientation.setRPY(0, 0, angles::shortest_angular_distance(yaw_from_orientiation(positionPoseIm1), yaw_from_orientiation(positionPoseI)) / dt);
-			pose.pose.orientation = tf2::toMsg(tfOrientation);
-			out_msg.path_velocity.poses.emplace_back(pose);
-
-			const auto &velocityPoseI = out_msg.path_velocity.poses[i];
-			const auto &velocityPoseIm1 = out_msg.path_velocity.poses[i -1];
-			pose.pose.position.x = (velocityPoseI.pose.position.x - velocityPoseIm1.pose.position.x) / dt;
-			pose.pose.position.y = (velocityPoseI.pose.position.y - velocityPoseIm1.pose.position.y) / dt;
-
-			tfOrientation.setRPY(0, 0, angles::shortest_angular_distance(yaw_from_orientiation(velocityPoseIm1), yaw_from_orientiation(velocityPoseI)) / dt);
-			pose.pose.orientation = tf2::toMsg(tfOrientation);
-			out_msg.path_acceleration.poses.emplace_back(pose);
+			finiteDifferenceSamples.push_back(i);
 		}
 	}
-	writeMatlabPath(out_msg.path.poses, 3, "Optimized paths vs real time");
-	writeMatlabPathNew(out_msg.path.poses, out_msg.path_velocity.poses, out_msg.path_acceleration.poses, 4, "New optimized paths vs real time");
+
+	// The spline derivative gives no direction at these samples, so
+	// use the change in position around them instead
+	for (const auto i : finiteDifferenceSamples)
+	{
+		const size_t lo = (i > 0) ? i - 1 : i;
+		const size_t hi = (i < (sampleCount - 1)) ? i + 1 : i;
+		const T dt = remappedTimes[hi] - remappedTimes[lo];
+		for (size_t j = 0; j < 3; j++)
+		{
+			velocities[i][j] = (dt > 0) ? (positions[hi][j] - positions[lo][j]) / dt : 0;
+		}
+	}
+
+	// Velocity and acceleration poses hold x, y in position.x, position.y
+	// and the theta rate in position.z. Orientation is unused (identity)
+	for (size_t i = 0; i < sampleCount; i++)
+	{
+		geometry_msgs::PoseStamped pose;
+		pose.header = out_msg.path.poses[i].header;
+		pose.pose.orientation.w = 1;
+		pose.pose.position.x = velocities[i][0];
+		pose.pose.position.y = velocities[i][1];
+		pose.pose.position.z = velocities[i][2];
+		out_msg.path_velocity.poses.emplace_back(pose);
+
+		// Backwards difference, except forwards for the first sample
+		std::array<T, 3> acceleration{0, 0, 0};
+		const size_t hi = (i > 0) ? i : std::min<size_t>(1, sampleCount - 1);
+		const size_t lo = (hi > 0) ? hi - 1 : 0;
+		const T dt = remappedTimes[hi] - remappedTimes[lo];
+		if (dt > 0)
+		{
+			for (size_t j = 0; j < 3; j++)
+			{
+				acceleration[j] = (velocities[hi][j] - velocities[lo][j]) / dt;
+			}
+		}
+		pose.pose.position.x = acceleration[0];
+		pose.pose.position.y = acceleration[1];
+		pose.pose.position.z = acceleration[2];
+		out_msg.path_acceleration.poses.emplace_back(pose);
+	}
+	if (writeMatlabFiles)
+	{
+		writeMatlabPath(out_msg.path.poses, 3, "Optimized paths vs real time");
+		writeMatlabPathNew(out_msg.path.poses, out_msg.path_velocity.poses, out_msg.path_acceleration.poses, 4, "New optimized paths vs real time");
+	}
 	local_plan_pub.publish(out_msg.path);
-}
-
-template <class T>
-bool addWayPointAfter(size_t index,
-		std::vector<trajectory_msgs::JointTrajectoryPoint> &points,
-		OptParamsList<T> &optParams)
-{
-	if (index >= (points.size() - 1))
-	{
-		ROS_ERROR_STREAM("Trying to add point after end of trajectory");
-		return false;
-	}
-	double xp       = points[index].positions[0];
-	double xpp1     = points[index + 1].positions[0];
-	double yp       = points[index].positions[1];
-	double ypp1     = points[index + 1].positions[1];
-	double thetap   = points[index].positions[2];
-	double thetapp1 = points[index+1].positions[2];
-
-	trajectory_msgs::JointTrajectoryPoint point;
-	point.positions.push_back((xp + xpp1) / 2.0);
-	point.positions.push_back((yp + ypp1) / 2.0);
-	point.positions.push_back((thetap + thetapp1) / 2.0);
-
-#if 0 // let optimizer figure these values out
-	for (size_t i = 0; i < 3; i++)
-	{
-		point.velocities.push_back(0.0);
-		point.accelerations.push_back(0.0);
-	}
-#endif
-
-	points.insert(points.begin() + index, point);
-	for (size_t i = 0; i < points.size(); i++)
-		points[i].time_from_start = ros::Duration(static_cast<double>(i));
-
-	const auto dx = fabs((xpp1 - xp) / 2.0) * 1.2;
-	const auto dy = fabs((ypp1 - yp) / 2.0) * 1.2;
-	OptParams<T> optParam(-dx, dx, -dy, dy);
-
-	optParams.insert(optParams.begin() + index, optParam);
-
 	return true;
 }
 
@@ -1511,6 +1327,7 @@ struct NLOPTParams
 	size_t &optimizationAttempts_;
 	size_t frameCounter_;
 	T bestCost_;
+	std::vector<double> bestX_; // optimizer params which gave bestCost_
 };
 
 
@@ -1524,14 +1341,17 @@ double myfunc(const std::vector<double> &x, std::vector<double> &grad, void *f_d
 	}
 	auto nloptParams = static_cast<NLOPTParams<T>*>(f_data);
 	nloptParams->optParams_.fromVector(x);
+	// Returned for a path which can't be evaluated. The optimizer
+	// can't handle NaN, so make it look like a really bad path instead
+	constexpr double FAILED_COST = 1.0e10;
 
 	if (!generateSpline(nloptParams->points_,
 						nloptParams->optParams_,
 						nloptParams->jointNames_,
 						nloptParams->trajectory_))
 	{
-		ROS_ERROR_STREAM("base_trajectory_node : RPROP initial generateSpline() falied");
-		return std::numeric_limits<double>::quiet_NaN();
+		ROS_ERROR_STREAM("base_trajectory_node : NLOPT generateSpline() failed");
+		return FAILED_COST;
 	}
 
 	// Generate initial trajectory, evaluate to get cost
@@ -1547,24 +1367,33 @@ double myfunc(const std::vector<double> &x, std::vector<double> &grad, void *f_d
 							nloptParams->trajectory_,
 							nloptParams->pathToMapTransform_,
 							nloptParams->sampleTrajectory_,
-							nloptParams->optParams_))
+							nloptParams->optParams_,
+							nloptParams->points_))
 	{
-		ROS_ERROR_STREAM("base_trajectory_node : RPROP initial evaluateTrajectory() falied");
-		return std::numeric_limits<double>::quiet_NaN();
+		ROS_ERROR_STREAM("base_trajectory_node : NLOPT evaluateTrajectory() failed");
+		return FAILED_COST;
 	}
 	nloptParams->optimizationAttempts_ += 1;
-#ifdef WRITE_OPTIMIZATION_MOVIE
 	if (nloptParams->bestCost_ > cost)
 	{
 		nloptParams->bestCost_ = cost;
+		nloptParams->bestX_ = x;
+#ifdef WRITE_OPTIMIZATION_MOVIE
 		std::stringstream s;
 		s << "OptimizationMovie" << nloptParams->frameCounter_;
 		writeMatlabSplines(nloptParams->trajectory_, nloptParams->frameCounter_++, s.str());
-	}
 #endif
+	}
 	return cost;
 }
 
+// Optimize the parameters used to generate the spline to find the path with the
+// lowest cost. The parameters are an offset to the X&Y positions
+// of each point the spline passes through along with the length of the
+// tangent to the path (the velocity) at that point.  Cost
+// is time to drive plus a sum of penalties for the path straying too
+// far from the straight line between waypoints or hitting obstacles.
+// On success, trajectory and optParams are the best ones found.
 template <class T>
 bool NLOPT(
 		XYTTrajectory<T> &trajectory,
@@ -1599,8 +1428,9 @@ bool NLOPT(
 							optimizationAttempts);
 
 	opt.set_min_objective(myfunc<T>, &nloptParams);
-	opt.set_xtol_abs(0.05);
-	opt.set_ftol_abs(0.05);
+	opt.set_xtol_abs(optimizationTolerance);
+	opt.set_ftol_abs(optimizationTolerance);
+	opt.set_maxtime(optimizationMaxTime);
 	std::vector<double> x;
 	optParams.toVector(x);
 	if (!x.size())
@@ -1608,24 +1438,41 @@ bool NLOPT(
 		ROS_WARN("base_trajectory : no parameters to optimize");
 		return true;
 	}
+	// The optimizer requires a starting point which is inside the limits
+	for (size_t i = 0; i < x.size(); i++)
+	{
+		x[i] = std::min(std::max(x[i], lowerBounds[i]), upperBounds[i]);
+	}
 
 	double cost;
 	try
 	{
-		opt.optimize(x, cost);
+		const auto result = opt.optimize(x, cost);
+		ROS_INFO_STREAM("NLOPT result = " << result << (result == nlopt::MAXTIME_REACHED ? " (ran out of time)" : ""));
 	}
-	catch(std::exception &e)
+	catch (const std::exception &e)
 	{
-		ROS_INFO_STREAM("nlopt failed: " << e.what() << std::endl);
+		// This includes stopping since roundoff errors limit
+		// further progress. The best path found up to then is still valid
+		ROS_WARN_STREAM("nlopt stopped early : " << e.what());
+	}
+	if (nloptParams.bestX_.empty())
+	{
+		ROS_ERROR_STREAM("base_trajectory_node : NLOPT didn't find a valid path");
 		return false;
 	}
-	optParams.fromVector(x);
+
+	// The last path the optimizer tried typically isn't the best
+	// one, so go back and recreate that
+	std::vector<double> noGradient;
+	const std::vector<double> bestX = nloptParams.bestX_; // myfunc can overwrite bestX_
+	cost = myfunc<T>(bestX, noGradient, &nloptParams);
 
 	for (size_t i = 0; i < segCosts.time.size(); i++)
 	{
 		ROS_INFO_STREAM("segCosts[" << i << "] : time = " << segCosts.time[i] << ", obstacles = " << segCosts.obstacles[i] << ", pathDistance = " << segCosts.pathDistance[i] << ", regularization = " << segCosts.regularization[i]);
 	}
-	ROS_INFO_STREAM("NLOPT optimizationAttempts=" << optimizationAttempts);
+	ROS_INFO_STREAM("NLOPT optimizationAttempts=" << optimizationAttempts << " cost=" << cost);
 	ROS_INFO_STREAM("NLOPT best params: ");
 	for (const auto &it: optParams)
 	{
@@ -1637,229 +1484,73 @@ bool NLOPT(
 	return true;
 }
 
-// Algorithm to optimize parameters using the sign
-// of the change in cost function.
-// The parameters in this case are an offset to the X&Y positions
-// of each point the spline passes through along with the length of the
-// tangent to the path (the velocity) at that point.  Each point
-// can have all 3 altered to improve the overall cost of the path (where
-// cost is time to drive plus a sum of penalties for the path straying too
-// far from the straight line between waypoints).
-// The parameters are looped through one by one.  A small offset is added
-// to the parameter and a new spline is generated and scored.  The cost
-// compared to the previous cost is used to generate a new offset value
-// for the next iteration.
+// Pick which params to optimize for each waypoint. The fewer the
+// better, so leave out any which don't actually change the path
 template <class T>
-bool RPROP(
-		XYTTrajectory<T> &bestTrajectory,
-		const std::vector<trajectory_msgs::JointTrajectoryPoint> &points,
-		OptParamsList<T> &bestOptParams,
-		const std::vector<std::string> &jointNames,
-		const geometry_msgs::TransformStamped &pathToMapTransform,
-		SampleTrajectoryImplCpu<T> &sampleTrajectory)
+OptParamsList<T> initOptParams(const std::vector<trajectory_msgs::JointTrajectoryPoint> &points,
+							   const std::vector<base_trajectory_msgs::PathOffsetLimit> &pathOffsetLimits,
+							   const bool optimizeFinalVelocity)
 {
-	ROS_INFO_STREAM("RPROP initial params: ");
-	for (const auto &it: bestOptParams)
+	OptParamsList<T> optParams;
+	for (const auto &pol : pathOffsetLimits)
 	{
-		ROS_INFO_STREAM("     " << it);
-	}
-
-	if (!generateSpline(points, bestOptParams, jointNames, bestTrajectory))
-	{
-		ROS_ERROR_STREAM("base_trajectory_node : RPROP initial generateSpline() falied");
-		return false;
-	}
-#ifdef WRITE_OPTIMIZATION_MOVIE
-	size_t frameCounter = 1;
-	std::stringstream s;
-	s << "OptimizationMovie" << frameCounter;
-	writeMatlabSplines(bestTrajectory, frameCounter++, s.str());
-#endif
-
-	// Generate initial trajectory, evaluate to get cost
-	T bestCost;
-	SegCosts<T> segCosts;
-	std::vector<T> equalArcLengthTimes;
-	std::vector<T> remappedTimes;
-	std::vector<T> vTrans;
-	if (!evaluateTrajectory(bestCost, segCosts, equalArcLengthTimes, remappedTimes, vTrans, bestTrajectory, pathToMapTransform, sampleTrajectory, bestOptParams))
-	{
-		ROS_ERROR_STREAM("base_trajectory_node : RPROP initial evaluateTrajectory() falied");
-		return false;
-	}
-
-	unsigned int optimizationAttempts = 0;
-	auto deltaCostEpsilon = static_cast<T>(initialDeltaCostEpsilon);
-	auto bestCostEpsilon = static_cast<T>(initialBestCostEpsilon);
-
-
-	while (deltaCostEpsilon >= static_cast<T>(minDeltaCostEpsilon))
-	{
-		// Keep track of how much this pass improved the best cost
-		// Once improvements get small enough, stop optimizing
-		const auto outerLoopPrevBestCost = bestCost;
-
-		// Start with the previous best optimization parameters,
-		// then loop through each and try to improve them
-		// Ignore the first and last point - can't
-		// optimize the starting and end position since
-		// those need to be hit exactly.
-		for (size_t i = 0; i < bestOptParams.size(); i++) // index of point being optimized
+		// The code expects exactly 1 set of params per waypoint
+		if (optParams.size() == points.size())
 		{
-			// OptParams is overloaded to act like an array
-			// for accessing individual params for each point
-			for (size_t j = 0; j < bestOptParams[i].size(); j++)
+			ROS_WARN_STREAM("base_trajectory : got " << pathOffsetLimits.size() << " path offset limits for "
+					<< points.size() << " points, ignoring extra ones");
+			break;
+		}
+		optParams.push_back(OptParams<T>(pol.min_x, pol.max_x, pol.min_y, pol.max_y));
+	}
+	while (optParams.size() < points.size())
+	{
+		optParams.push_back(OptParams<T>());
+	}
+
+	for (size_t i = 0; i < points.size(); i++)
+	{
+		const auto &velocities = points[i].velocities;
+		// The start and end points always have a velocity by this point, at least a default of 0
+		const bool isEndPoint = (i == 0) || (i == (points.size() - 1));
+		if (isEndPoint || !velocities.empty())
+		{
+			// The ratio between x-y and rotational motion comes from the requested velocity
+			optParams[i].clearRotationLengthLimits();
+			// If moving, length still controls how quickly the path curves away from that direction.
+			// If not there's nothing to scale. If accelerations are also set, the
+			// velocity is used as is.
+			const bool isMoving = std::any_of(velocities.cbegin(), velocities.cend(), [](const double v) { return v != 0; });
+			if (!isMoving || !points[i].accelerations.empty())
 			{
-				if (bestOptParams[i].doNotOptimize(j))
-				{
-					continue;
-				}
-				int optimizationCounter = 0;
-				int momentumCount = 0;
-				auto optParams = bestOptParams;
-				auto deltaCost = std::numeric_limits<T>::max();
-				auto currCost = bestCost;
-				auto dparam = optParams[i].initialDParamGuess(j, initialDParam);
-
-				// One exit criteria for the inner loop is if the cost
-				// stops improving by an appreciable amount while changing
-				// this one parameter. Track that here
-				// Break after several consecutive attempts stop improving
-				// the results by enough - this will let the code check both
-				// positive and negative directions
-				int deltaCostExitCounter = 0;
-				while (deltaCostExitCounter < maxDeltaCostExitCounter)
-				{
-					// Alter one optimization parameter
-					// and see how it changes the cost compared
-					// to the last iteration
-					if (!optParams[i].incrementVariable(j, dparam))
-					{
-						// If a parameter is already maxed out, start this pass
-						// of the optimization by moving away from that maximum
-						// Without this, IncrementVariable will continue to return
-						// false and the code will never move values off their maximum
-						dparam *= static_cast<T>(-0.1);
-						continue;
-					}
-
-					XYTTrajectory<T> thisTrajectory;
-					if (!generateSpline(points, optParams, jointNames, thisTrajectory))
-					{
-						ROS_ERROR_STREAM("base_trajectory_node : RPROP generateSpline() falied");
-						return false;
-					}
-
-					T thisCost;
-					if (!evaluateTrajectory(thisCost, segCosts, equalArcLengthTimes, remappedTimes, vTrans, thisTrajectory, pathToMapTransform, sampleTrajectory, optParams))
-					{
-						ROS_ERROR_STREAM("base_trajectory_node : RPROP evaluateTrajectory() failed");
-						return false;
-					}
-					optimizationAttempts += 1;
-					//messageFilter.enable();
-
-					if (messageFilter.isEnabled())
-					{
-						ROS_INFO_STREAM("RPROP : optimizationAttempts=" << optimizationAttempts << " i=" << i << " j=" << j << " dparam = " << dparam << " bestCost=" << bestCost << " thisCost=" << thisCost << " currCost=" << currCost << " deltaCost=" << fabs(thisCost- currCost)<< " deltaCostEpsilon=" << deltaCostEpsilon);
-					}
-					// If cost is better than the best cost, record it.
-					// After a certaint number of improvmenets, break out of the
-					// inner loop and move on to optimizing the next parameter. It
-					// is possible to loop back and return to this one again, but
-					// the paper says that hyper-optimizing one parameter before
-					// moving to others can lead to getting stuck in local minima.
-					if (thisCost < bestCost)
-					{
-						bestTrajectory = thisTrajectory;
-						bestCost = thisCost;
-						bestOptParams = optParams;
-						if (messageFilter.isEnabled())
-						{
-							ROS_INFO_STREAM("+++++++++ New best cost : " <<  bestCost);
-							for (const auto &it: bestOptParams)
-							{
-								ROS_INFO_STREAM("     " << it);
-							}
-						}
-#ifdef WRITE_OPTIMIZATION_MOVIE
-						s = std::stringstream();
-						s << "OptimizationMovie" << frameCounter;
-						writeMatlabSplines(bestTrajectory, frameCounter++, s.str());
-#endif
-						//messageFilter.disable();
-						if (++momentumCount > momentumCounter)
-						{
-							break;
-						}
-					}
-					// Record values for next iteration
-					deltaCost = fabs(thisCost - currCost);
-					//ROS_INFO_STREAM("\t" << optParams[i]);
-					//ROS_INFO_STREAM_FILTER(&messageFilter, "pos_ = (" << optParams[i].posX_ << " ," <<  optParams[i].posY_ << ")");
-					//messageFilter.disable();
-					// Use sign of difference between this cost and the
-					// previous one to adjust the dparam value added to
-					// the parameter being optimized.  1.2 and -0.5 are
-					// intentionally not factors of each other to prevent
-					// oscillating between the same set of values
-					if (thisCost < currCost)
-					{
-						dparam *= static_cast<T>(1.2);
-					}
-					else
-					{
-						dparam *= static_cast<T>(-0.5);
-					}
-					if (deltaCost < deltaCostEpsilon)
-					{
-						deltaCostExitCounter += 1;
-					}
-					else
-					{
-						deltaCostExitCounter = 0;
-					}
-					currCost = thisCost;
-
-					if (thisCost > 150)
-					{
-						optimizationCounter++;
-					}
-					else
-					{
-						optimizationCounter = 0;
-					}
-					if (optimizationCounter > optimizationCounterMax)
-					{
-						// ROS_INFO_STREAM("broken out of the optimization loop");
-						break;
-					}
-				}
+				optParams[i].clearLengthLimits();
 			}
+			continue;
 		}
-		ROS_INFO_STREAM("optimizationAttempts = " << optimizationAttempts << " deltaCostEpsilon = " << deltaCostEpsilon << " bestCost = " << bestCost);
-		if ((outerLoopPrevBestCost - bestCost) < bestCostEpsilon)
-		{
-			deltaCostEpsilon /= 2.75;
-			bestCostEpsilon  /= 10.0;
-		}
-	}
-	for (size_t i = 0; i < segCosts.time.size(); i++)
-	{
-		ROS_INFO_STREAM("segCosts[" << i << "] : time = " << segCosts.time[i] << ", obstacles = " << segCosts.obstacles[i] << ", pathDistance = " << segCosts.pathDistance[i] << ", regularization = " << segCosts.regularization[i]);
-	}
-	ROS_INFO_STREAM("RPROP optimizationAttempts=" << optimizationAttempts);
-	ROS_INFO_STREAM("RPROP best params: ");
-	for (const auto &it: bestOptParams)
-	{
-		ROS_INFO_STREAM("     " << it);
-	}
-#ifdef WRITE_OPTIMIZATION_MOVIE
-	writeMatlabMovieScript(frameCounter, "OptimizationMovie");
-#endif
-	return true;
-}
 
+		// If the robot doesn't rotate at a given waypoint, don't bother trying
+		// to optimize the rotational velocity and accel at each waypoint,
+		// everything should be 0. The same is true if the direction of rotation changes
+		const auto prevRotation = points[i].positions[2] - points[i - 1].positions[2];
+		const auto nextRotation = points[i + 1].positions[2] - points[i].positions[2];
+		if ((prevRotation * nextRotation <= 0) ||
+			((fabs(prevRotation) < 0.015) && (fabs(nextRotation) < 0.015)))
+		{
+			optParams[i].clearRotationLengthLimits();
+		}
+	}
+	if (optimizeFinalVelocity)
+	{
+		optParams.back() = OptParams<T>(optParams.back().minOffX_, optParams.back().maxOffX_,
+										optParams.back().minOffY_, optParams.back().maxOffY_);
+		optParams.back().clearRotationLengthLimits();
+		// A higher final speed always reduces the time it takes to drive the path, so there's no
+		// need to optimize that. The velocity profile reduces it to what the robot can reach.
+		const auto maxVel = kinematicConstraints.globalKinematics().getMaxVel();
+		optParams.back().setDeltaV(maxVel, -M_PI, M_PI);
+	}
+	return optParams;
+}
 
 // input should be JointTrajectory[] custom message
 // Output wil be array of spline coefficents base_trajectory/Coefs[] for x, y, orientation,
@@ -1891,6 +1582,15 @@ bool callback(base_trajectory_msgs::GenerateSpline::Request &msg,
 		}
 		msg.points[0].velocities.clear();
 		msg.points[0].accelerations.clear();
+		// Keep per-point settings with the point which was passed in
+		if (!msg.point_frame_id.empty())
+		{
+			msg.point_frame_id.insert(msg.point_frame_id.begin(), "");
+		}
+		if (!msg.path_offset_limit.empty())
+		{
+			msg.path_offset_limit.insert(msg.path_offset_limit.begin(), base_trajectory_msgs::PathOffsetLimit());
+		}
 	}
 
 	// Splines segments are each 1 arbitrary unit long.
@@ -1928,6 +1628,15 @@ bool callback(base_trajectory_msgs::GenerateSpline::Request &msg,
 		else if (!msg.points[i].accelerations.empty())
 		{
 			ROS_ERROR_STREAM("Input point " << i << " must have 0 accelerations since there are also 0 velocities for that point)");
+			return false;
+		}
+		const auto isFinite = [](const std::vector<double> &v)
+		{
+			return std::all_of(v.cbegin(), v.cend(), [](double d) { return std::isfinite(d); });
+		};
+		if (!isFinite(msg.points[i].positions) || !isFinite(msg.points[i].velocities) || !isFinite(msg.points[i].accelerations))
+		{
+			ROS_ERROR_STREAM("Input point " << i << " has a non-finite position, velocity or acceleration");
 			return false;
 		}
 
@@ -1970,22 +1679,18 @@ bool callback(base_trajectory_msgs::GenerateSpline::Request &msg,
 
 	// cases where points are generated relative to other frames, e.g. from camera
 	// data or relative to a fixed map
-	// The second pass optionally applies a transform from a given frame back to base
-	// link. This would be useful if we want a particular point to be relative to a
-	// different part of the robot rather than the center - e.g. moving the intake
-	// over a game piece rather than running it over with the center of the robot
-	// Note first point should be 0,0,0, don't transform this since the starting
-	// point has to be robot-relative and at the robot's current position
+	// All points are converted into the path frame. The exception to "points are
+	// in the header frame" is a first point of exactly 0,0,0, which means the
+	// robot's current position. If there is no header frame, assume the points
+	// are already in the path frame and leave all of them alone
+	// pathToMapTransform is needed both for map-relative requests and for
+	// looking up obstacle costs
 	geometry_msgs::TransformStamped pathToMapTransform;
-	if (msg.header.frame_id == "map")
+	pathToMapTransform.transform.rotation.w = 1;
+	if (costmap || (msg.header.frame_id == "map"))
 	{
-		try
+		if (!lookupFrameTransform(pathToMapTransform, "map", pathFrameID, msg.header.stamp))
 		{
-			pathToMapTransform = tfBuffer->lookupTransform("map", pathFrameID, msg.header.stamp, ros::Duration(0.25));
-		}
-		catch (const tf2::TransformException &ex)
-		{
-			ROS_ERROR_STREAM("base_trajectory : Error getting transfom from map to " << pathFrameID << " : " << ex.what());
 			return false;
 		}
 	}
@@ -2021,6 +1726,71 @@ bool callback(base_trajectory_msgs::GenerateSpline::Request &msg,
 		tf2::convert(invtf.inverse(), inversePathToMapTransform.transform);
 		ROS_INFO_STREAM("pathToMapTransform = " << pathToMapTransform);
 	}
+	geometry_msgs::TransformStamped headerToPathTransform;
+	if (msg.header.frame_id == "map")
+	{
+		// Use the transform read above. This is mostly useful for reusing the
+		// hard-coded pathToMapTransform when we want to test the code (the #if 0
+		// block above)
+		headerToPathTransform = inversePathToMapTransform;
+	}
+	else if (!lookupFrameTransform(headerToPathTransform, pathFrameID, msg.header.frame_id, msg.header.stamp))
+	{
+		return false;
+	}
+
+	for (size_t i = 0; i < msg.points.size(); i++)
+	{
+		auto &point = msg.points[i];
+		const bool currentPose = (i == 0) && (point.positions[0] == 0) && (point.positions[1] == 0) && (point.positions[2] == 0);
+		geometry_msgs::TransformStamped toPathTransform = headerToPathTransform;
+		if (currentPose && !msg.header.frame_id.empty() && !lookupFrameTransform(toPathTransform, pathFrameID, "base_link", ros::Time(0)))
+		{
+			return false;
+		}
+		if (!transformTrajectoryPoint(point.positions, toPathTransform))
+		{
+			return false;
+		}
+		rotateTrajectoryVector(point.velocities, toPathTransform);
+		rotateTrajectoryVector(point.accelerations, toPathTransform);
+
+		// Apply the offset for each individual waypoint as well. This is useful
+		// for e.g. specifying that the intake should be driven through a waypoint
+		// to pick up an object as opposed to driving the center of the robot there.
+		// The waypoint theta is the robot's heading, so only the position of the
+		// frame relative to base_link is used
+		if (currentPose || (i >= msg.point_frame_id.size()))
+		{
+			continue;
+		}
+		const auto &pointFrameID = msg.point_frame_id[i];
+		if (pointFrameID.empty() || (pointFrameID == "base_link") || (pointFrameID == "map") ||
+		    (pointFrameID == "odom") || (pointFrameID == pathFrameID))
+		{
+			continue;
+		}
+		geometry_msgs::TransformStamped frameToBaseLinkTransform;
+		if (!lookupFrameTransform(frameToBaseLinkTransform, "base_link", pointFrameID, msg.header.stamp))
+		{
+			return false;
+		}
+		const auto &offset = frameToBaseLinkTransform.transform.translation;
+		const double theta = point.positions[2];
+		point.positions[0] -= offset.x * cos(theta) - offset.y * sin(theta);
+		point.positions[1] -= offset.x * sin(theta) + offset.y * cos(theta);
+	}
+
+	// Take the shortest way around between each pair of headings
+	for (size_t i = 1; i < msg.points.size(); i++)
+	{
+		msg.points[i].positions[2] = msg.points[i - 1].positions[2] +
+			angles::shortest_angular_distance(msg.points[i - 1].positions[2], msg.points[i].positions[2]);
+	}
+
+	// Waypoints in the path frame, returned to the caller. The starting point
+	// isn't included, so waypointsIdx[n] is the index of the waypoint being
+	// driven towards at path sample n
 	nav_msgs::Path input_position_waypoints;
 	nav_msgs::Path input_velocity_waypoints;
 	// might not need to add header at all
@@ -2037,117 +1807,40 @@ bool callback(base_trajectory_msgs::GenerateSpline::Request &msg,
 		input_position_pose.pose.orientation = tf2::toMsg(quaternion);
 		input_position_waypoints.poses.push_back(input_position_pose);
 
+		// x, y velocity in position.x, position.y, theta velocity in position.z
 		geometry_msgs::PoseStamped input_velocity_pose;
 		input_velocity_pose.header = header;
+		input_velocity_pose.pose.orientation.w = 1;
 		if (msg.points[i].velocities.size() >= 3)
 		{
 			input_velocity_pose.pose.position.x = msg.points[i].velocities[0];
 			input_velocity_pose.pose.position.y = msg.points[i].velocities[1];
-			tf2::Quaternion velocity_quaternion;
-			velocity_quaternion.setRPY(0, 0, msg.points[i].velocities[2]);
-			input_velocity_pose.pose.orientation = tf2::toMsg(velocity_quaternion);
-		}
-		else
-		{
-			input_velocity_pose.pose.position.x = 0;
-			input_velocity_pose.pose.position.y = 0;
-			tf2::Quaternion velocity_quaternion;
-			velocity_quaternion.setRPY(0, 0, 0);
-			input_velocity_pose.pose.orientation = tf2::toMsg(velocity_quaternion);
+			input_velocity_pose.pose.position.z = msg.points[i].velocities[2];
 		}
 		input_velocity_waypoints.poses.push_back(input_velocity_pose);
-
-		if (msg.header.frame_id == "map")
-		{	
-			// If the path is specified in terms of the map, use the transform read above
-			// This is mostly useful for reusing the hard-coded pathToMapTransform when
-			// we want to test the code (the #if 0 block above)
-			// It also works for real paths, and might be nice to make sure the same
-			// transform is applied to each waypoint rather than possibly having the transform
-			// be updated in the middle of this loop (unlikely, but who knows)
-			if (!transformTrajectoryPoint(msg.points[i].positions, inversePathToMapTransform))
-			{
-				return false;
-			}
-		}
-		else
-		{
-			// Otherwise run through a code path which looks up the correct transform
-			// between msg.header.frame_id and the pathFrameID
-			if (!transformTrajectoryPoint(msg.points[i].positions, msg.header, pathFrameID))
-			{
-				return false;
-			}
-		}
-		// Apply the transform from each individual waypoint as well. This is useful
-		// for e.g. specifying that the intake should be driven through a waypoint
-		// to pick up an object as opposed to driving the center of the robot there
-
-		if (i < msg.point_frame_id.size())
-		{
-			if (!transformTrajectoryPoint(msg.points[i].positions, header, msg.point_frame_id[i]))
-				return false;
-		}
 	}
 
 	out_msg.position_waypoints = input_position_waypoints;
 	out_msg.velocity_waypoints = input_velocity_waypoints;
 	// Need to also transform kinematic constraints from whatever frame they're
-	// specified in into the path frame.
+	// specified in into the path frame.  The box is left in its own frame, and
+	// robot positions are converted to that frame to check against it
 	kinematicConstraints.resetConstraints();
-	for (auto &constraint : msg.constraints)
+	for (const auto &constraint : msg.constraints)
 	{
-		constraint.header.stamp = msg.header.stamp;
-		if (constraint.header.frame_id == "map")
+		geometry_msgs::TransformStamped pathToConstraintTransform;
+		if ((constraint.header.frame_id == "map") && (msg.header.frame_id == "map"))
 		{
-			if (!transformConstraintPoint(constraint.corner1, inversePathToMapTransform) ||
-				!transformConstraintPoint(constraint.corner2, inversePathToMapTransform))
-			{
-				return false;
-			}
+			pathToConstraintTransform = pathToMapTransform;
 		}
-		else
+		else if (!lookupFrameTransform(pathToConstraintTransform, constraint.header.frame_id, pathFrameID, msg.header.stamp))
 		{
-			if (!transformConstraintPoint(constraint.corner1, constraint.header, pathFrameID) ||
-				!transformConstraintPoint(constraint.corner2, constraint.header, pathFrameID))
-			{
-				return false;
-			}
+			return false;
 		}
+		kinematicConstraints.addConstraint(constraint, pathToConstraintTransform.transform);
 	}
-	kinematicConstraints.addConstraints(msg.constraints);
 
-	OptParamsList<TrajectoryPointType> optParams;
-	for (const auto &pol : msg.path_offset_limit)
-	{
-		optParams.push_back(OptParams<TrajectoryPointType>(pol.min_x, pol.max_x,
-															  pol.min_y, pol.max_y));
-	}
-	while (optParams.size() < msg.points.size())
-	{
-		optParams.push_back(OptParams<TrajectoryPointType>());
-	}
-	if (msg.optimize_final_velocity)
-	{
-		optParams.back().setDeltaV(0, kinematicConstraints.globalKinematics().getMaxVel(), -M_PI, M_PI);
-	}
-	// Length and length scale aren't used for first and last point
-	// so disable those params here to speed up RPROP a bit - no point
-	// in trying to change variables which don't actually change the path
-	optParams[0].clearLengthLimits();
-	optParams.back().clearLengthLimits();
-
-	// If the robot doesn't rotate at a given waypoint, don't bother trying
-	// to optimize the rotational velocity and accel at each waypoint,
-	// everything should be 0
-	for (size_t i = 1; i < (msg.points.size() - 1); i++)
-	{
-		if ((fabs(msg.points[i-1].positions[2] - msg.points[i].positions[2]) < 0.015) &&
-		    (fabs(msg.points[i].positions[2] - msg.points[i+1].positions[2]) < 0.015))
-		{
-			optParams[i].clearRotationLengthLimits();
-		}
-	}
+	auto optParams = initOptParams<TrajectoryPointType>(msg.points, msg.path_offset_limit, msg.optimize_final_velocity);
 
 	XYTTrajectory<TrajectoryPointType> trajectory;
 	if (!generateSpline(msg.points, optParams, jointNames, trajectory))
@@ -2155,7 +1848,7 @@ bool callback(base_trajectory_msgs::GenerateSpline::Request &msg,
 
 	// TODO - do these create enough overhead that we'd need to make them
 	// global rather than created for each call?
-	SampleTrajectoryImplCpu<TrajectoryPointType> sampleTrajectory(distBetweenArcLengths, distBetweenArcLengthEpsilon, midTimeInflation);
+	SampleTrajectoryImplCpu<TrajectoryPointType> sampleTrajectory(distBetweenArcLengths, distBetweenArcLengthEpsilon);
 
 	obstacleCalculator->calculatePotentials(); // initialze cost map potentials based on current costmap values
 	if (runOptimization)
@@ -2166,37 +1859,40 @@ bool callback(base_trajectory_msgs::GenerateSpline::Request &msg,
 		std::vector<TrajectoryPointType> equalArcLengthTimes;
 		std::vector<TrajectoryPointType> remappedTimes;
 		std::vector<TrajectoryPointType> vTrans;
-		if (!evaluateTrajectory(cost, segCosts, equalArcLengthTimes, remappedTimes, vTrans, trajectory, pathToMapTransform, sampleTrajectory, optParams))
+		if (!evaluateTrajectory(cost, segCosts, equalArcLengthTimes, remappedTimes, vTrans, trajectory, pathToMapTransform, sampleTrajectory, optParams, msg.points))
 		{
 			ROS_ERROR_STREAM("base_trajectory_node : evaluateTrajectory() returned false");
 			return false;
 		}
 
-		base_trajectory_msgs::GenerateSpline::Response tmp_msg;
-		trajectoryToSplineResponseMsg(tmp_msg, input_position_waypoints, input_velocity_waypoints, trajectory, jointNames, pathToMapTransform, optParams);
-		writeMatlabSplines(trajectory, 1, "Initial Splines");
+		if (writeMatlabFiles)
+		{
+			// Only used to write debugging output, so a failure here isn't fatal
+			base_trajectory_msgs::GenerateSpline::Response tmp_msg;
+			trajectoryToSplineResponseMsg(tmp_msg, trajectory, jointNames, pathToMapTransform, optParams, msg.points);
+			writeMatlabSplines(trajectory, 1, "Initial Splines");
+		}
 		messageFilter.disable();
 		fflush(stdout);
 
 		// Call optimization, get optimizated result in trajectory
-#if 0
-		if (!RPROP(trajectory, msg.points, optParams, jointNames, pathToMapTransform, sampleTrajectory))
-		{
-			ROS_ERROR_STREAM("base_trajectory_node : RPROP() returned false");
-			return false;
-		}
-#else
-		if (!NLOPT(trajectory, msg.points, optParams, jointNames, pathToMapTransform, sampleTrajectory))
+		const bool optimized = NLOPT(trajectory, msg.points, optParams, jointNames, pathToMapTransform, sampleTrajectory);
+		messageFilter.enable();
+		if (!optimized)
 		{
 			ROS_ERROR_STREAM("base_trajectory_node : NLOPT() returned false");
 			return false;
 		}
-#endif
-		messageFilter.enable();
 	}
 
-	trajectoryToSplineResponseMsg(out_msg, input_position_waypoints, input_velocity_waypoints, trajectory, jointNames, pathToMapTransform, optParams);
-	writeMatlabSplines(trajectory, 2, "Optimized Splines");
+	if (!trajectoryToSplineResponseMsg(out_msg, trajectory, jointNames, pathToMapTransform, optParams, msg.points))
+	{
+		return false;
+	}
+	if (writeMatlabFiles)
+	{
+		writeMatlabSplines(trajectory, 2, "Optimized Splines");
+	}
 	fflush(stdout);
 	const auto t2 = high_resolution_clock::now();
 	const duration<double, std::milli> ms_double = t2 - t1;
@@ -2273,36 +1969,20 @@ int main(int argc, char **argv)
 
 	nh.param("dist_between_arc_lengths", distBetweenArcLengths, 0.03); // 3 cm
 	nh.param("dist_between_arc_lengths_epsilon", distBetweenArcLengthEpsilon, 0.0025); // 2.5 mm
-	nh.param("mid_time_inflation", midTimeInflation, 1.25);
 	ddr.registerVariable<double>("dist_between_arc_lengths", &distBetweenArcLengths, "equal-spaced arc length distance", 0, 0.5);
 	ddr.registerVariable<double>("dist_between_arc_lengths_epsilon", &distBetweenArcLengthEpsilon, "error tolerance for dist_between_arc_length", 0, 0.5);
-	ddr.registerVariable<double>("mid_time_inflation", &midTimeInflation, "multiplier to prev distance for picking midpoint of next distance searched in arc length subdivision", 0, 3);
 	nh.param("path_dist_between_arc_lengths", pathDistBetweenArcLengths, 0.30);
 	nh.param("path_dist_between_arc_lengths_epsilon", pathDistBetweenArcLengthsEpsilon, 0.01);
 	ddr.registerVariable<double>("path_dist_between_arc_lengths", &pathDistBetweenArcLengths, "spacing of waypoints along final generated path", 0, 2);
 	ddr.registerVariable<double>("path_dist_between_arc_lengths_epsilon", &pathDistBetweenArcLengthsEpsilon, "error tolerance for final path waypoint spacing", 0, 2);
+	nh.param("optimization_tolerance", optimizationTolerance, 1.0e-3);
+	nh.param("optimization_max_time", optimizationMaxTime, 0.25);
+	nh.param("regularization_lambda", regularizationLambda, 0.0025);
+	ddr.registerVariable<double>("optimization_tolerance", &optimizationTolerance, "stop optimizing when cost or all optimization parameters change by less than this", 0, .1);
+	ddr.registerVariable<double>("optimization_max_time", &optimizationMaxTime, "max time to spend optimizing a path (seconds)", 0.01, 5);
+	ddr.registerVariable<double>("regularization_lambda", &regularizationLambda, "cost multiplier to optparam changes", 0, 2);
 	nh.param("write_matlab_files", writeMatlabFiles, writeMatlabFiles);
 	ddr.registerVariable<bool>("write_matlab_files", &writeMatlabFiles, "write matlab files for debugging", false, true);
-
-#if 0  // RPROP not used
-	nh.param("initial_delta_cost_epsilon", initialDeltaCostEpsilon, 0.05);
-	nh.param("min_delta_cost_epsilon", minDeltaCostEpsilon, 0.005);
-	nh.param("initial_best_cost_epsilon", initialBestCostEpsilon, 0.02);
-	nh.param("momentum_counter", momentumCounter, 4);
-	nh.param("max_delta_cost_exit_counter", maxDeltaCostExitCounter, 3);
-	nh.param("initial_dparam", initialDParam, 0.25);
-	nh.param("regularization_lambda", regularizationLambda, 0.01);
-	nh.param("optimization_counter_max", optimizationCounterMax, 500);
-
-	ddr.registerVariable<double>("initial_delta_cost_epsilon", &initialDeltaCostEpsilon, "RPROP initial deltaCostEpsilon value", 0, 1);
-	ddr.registerVariable<double>("min_delta_cost_epsilon", &minDeltaCostEpsilon, "RPROP minimum deltaCost value", 0, 1);
-	ddr.registerVariable<double>("initial_best_cost_epsilon", &initialBestCostEpsilon, "RPROP initial bestCostEpsilon value", 0, 1);
-	ddr.registerVariable<int>("momentum_counter", &momentumCounter, "RPROP - how many cost improvements before moving to the next variable", 0, 10);
-	ddr.registerVariable<int>("max_delta_cost_exit_counter", &maxDeltaCostExitCounter, "RPROP inner iteration with low change in code exit criteria", 0, 10);
-	ddr.registerVariable<double>("initial_dparam", &initialDParam, "RPROP initial optimization value change", 0, 2);
-	ddr.registerVariable<double>("regularization_lambda", &regularizationLambda, "RPROP cost multiplier to optparam changes", 0, 2);
-	ddr.registerVariable<int>("optimization_counter_max", &optimizationCounterMax, "Iteration count for breaking out of optimization loop", 0, 500000);
-#endif
 
 	double pathLimitDistance;
 	double maxVel;

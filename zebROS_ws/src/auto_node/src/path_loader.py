@@ -103,8 +103,9 @@ class PathLoader:
                 vel_pose.header.frame_id = "map"
                 vel_pose.pose.position.x = point[5]
                 vel_pose.pose.position.y = point[6]
-                vel_quaternion = quaternion_from_euler(0, 0, point[4])
-                vel_pose.pose.orientation.x, vel_pose.pose.orientation.y, vel_pose.pose.orientation.z, vel_pose.pose.orientation.w = vel_quaternion
+                # Velocity path convention: x/y = linear velocity, z = yaw rate, orientation = identity
+                vel_pose.pose.position.z = point[4]
+                vel_pose.pose.orientation.w = 1.0
                 vel_pose.header.stamp = rospy.Time(point[0])
                 vel_pose.header.seq = i
                 vel_path_msg.poses.append(vel_pose)

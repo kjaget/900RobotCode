@@ -279,7 +279,7 @@ class PathAction
 				robot_relative_yaw_pub_.publish(yaw_msg);
 
 				command_msg.position = path_follower_.getYaw(goal->position_path.poses[0].pose.orientation);
-				command_msg.velocity = path_follower_.getYaw(goal->velocity_path.poses[0].pose.orientation);
+				command_msg.velocity = goal->velocity_path.poses[0].pose.position.z;
 				if (std::isfinite(command_msg.position)) 
 				{
 					orientation_command_pub_.publish(command_msg);

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "base_trajectory_msgs/Constraint.h"
+#include "geometry_msgs/Transform.h"
 #include "ros/ros.h"
 
 // Set of values describing the simulated robot motion
@@ -42,7 +43,9 @@ template <class T>
 class Constraint
 {
 	public:
-		Constraint(const base_trajectory_msgs::Constraint &msg);
+		// pathToBox converts path frame coordinates into the frame
+		// the constraint's corners are given in
+		Constraint(const base_trajectory_msgs::Constraint &msg, const geometry_msgs::Transform &pathToBox);
 
 		Kinematics<T> getKinematics(T robotX, T robotY) const;
 
@@ -52,6 +55,11 @@ class Constraint
 		T maxX_;
 		T minY_;
 		T maxY_;
+		// 2D path frame -> box frame transform
+		T cosYaw_;
+		T sinYaw_;
+		T xOffset_;
+		T yOffset_;
 		Kinematics<T> kinematics_;
 };
 
@@ -63,8 +71,7 @@ class KinematicConstraints
 		KinematicConstraints(void);
 		KinematicConstraints(const Kinematics<T> &kinematics);
 
-		void addConstraint(const base_trajectory_msgs::Constraint &msg);
-		void addConstraints(const std::vector<base_trajectory_msgs::Constraint> &msg);
+		void addConstraint(const base_trajectory_msgs::Constraint &msg, const geometry_msgs::Transform &pathToBox);
 		void resetConstraints(void);
 
 		Kinematics<T> globalKinematics(void) const;

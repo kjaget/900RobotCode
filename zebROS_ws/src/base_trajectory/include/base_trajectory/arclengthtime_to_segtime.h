@@ -1,6 +1,7 @@
 #ifndef INC_ARCHLEGTHTIME_TO_SEGTIME_H_
 #define INC_ARCHLEGTHTIME_TO_SEGTIME_H_
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -14,11 +15,13 @@ size_t arcLengthTimeToSegTime(const std::vector<T> &equalArcLengthTimes, size_t 
 {
 	// trajectory segments are still arbitrary times, each 1 unit long.
 	// Thus, times 0 .. 0.99999 will be in segment 0, 1 .. 1.99999 in seg 1, and so on
-	// The exception is the last time - the end time is at the end of segment t - 1
-	size_t seg = std::floor(equalArcLengthTimes[i]);
-	if (i == (equalArcLengthTimes.size() - 1))
-		seg -= 1;
-	return seg;
+	// The exception is the end time (the last entry) - it is at the end of the
+	// last segment rather than the start of a new one
+	if (!(equalArcLengthTimes[i] > 0))
+		return 0;
+	const size_t seg = std::floor(equalArcLengthTimes[i]);
+	const size_t lastSeg = std::ceil(equalArcLengthTimes.back()) - 1;
+	return std::min(seg, lastSeg);
 }
 
 #endif

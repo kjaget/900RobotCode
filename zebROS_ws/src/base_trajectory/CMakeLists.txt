@@ -119,7 +119,6 @@ add_executable(${PROJECT_NAME}_node
 	src/obstacle_gradient_impl.cpp
 	src/obstacle_gradient_impl_cuda.cu
 	src/obstacle_gradient_impl_cpu.cpp
-	src/obstacle_gradient_impl_threaded.cpp
    	src/opt_params.cpp
    	src/opt_params_list.cpp
    	src/matlab_printer.cpp
@@ -167,7 +166,6 @@ add_executable(test_obstacle_gradient
 	src/obstacle_gradient_impl.cpp
 	src/obstacle_gradient_impl_cpu.cpp
 	src/obstacle_gradient_impl_cuda.cu
-	src/obstacle_gradient_impl_threaded.cpp
    	src/test_obstacle_gradient.cpp
    	)
 
@@ -176,28 +174,6 @@ add_executable(test_obstacle_gradient
 add_dependencies(test_obstacle_gradient ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
 ## Specify libraries to link a library or executable target against
 target_link_libraries(test_obstacle_gradient
-  ${catkin_LIBRARIES}
-  ${GPERFTOOLS_LIBRARIES}
-  ${CUDA_nvToolsExt_LIBRARY}
-)
-
-add_executable(test_sample_trajectory
-	src/cuda_spline_utils.cu
-	src/cuda_utils.cu
-	src/sample_trajectory.cpp
-	src/sample_trajectory_impl.cpp
-	src/sample_trajectory_impl_cpu.cpp
-	src/sample_trajectory_impl_cuda.cu
-	src/sample_trajectory_impl_hybrid.cu
-	src/sample_trajectory_impl_threaded.cpp
-   	src/test_sample_trajectory.cpp
-   	)
-
-## Add cmake target dependencies of the executable
-## same as for the library above
-add_dependencies(test_sample_trajectory ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
-## Specify libraries to link a library or executable target against
-target_link_libraries(test_sample_trajectory
   ${catkin_LIBRARIES}
   ${GPERFTOOLS_LIBRARIES}
   ${CUDA_nvToolsExt_LIBRARY}

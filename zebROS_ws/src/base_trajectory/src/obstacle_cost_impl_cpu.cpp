@@ -219,7 +219,7 @@ bool ObstacleCostImplCpu<T>::calculate(std::vector<T> &arcSegCosts,
 {
 	arcSegCosts.resize(xStates.size());
 	std::fill(arcSegCosts.begin(), arcSegCosts.end(), static_cast<T>(0));
-	if (!costmap)
+	if (!costmap || xStates.empty())
 	{
 		return true;
 	}
@@ -241,8 +241,24 @@ bool ObstacleCostImplCpu<T>::calculate(std::vector<T> &arcSegCosts,
 	const auto &cm = costmap->getCostmap();
 	const auto cmSizeInCellsX = cm->getSizeInCellsX();
 
+	// Costmap2D::worldToMap only rejects coordinates below the origin before
+	// casting to an integer, so NaN and huge values have to be caught here.
+	// NaN fails every comparison. A bad transform (e.g. an all-zero
+	// quaternion) produces NaN, so those points count as off-map too
+	const double minX = cm->getOriginX();
+	const double minY = cm->getOriginY();
+	const double maxX = minX + cmSizeInCellsX * cm->getResolution();
+	const double maxY = minY + cm->getSizeInCellsY() * cm->getResolution();
+	const auto worldToMap = [&](const Vector2 &point, costmap_2d::MapLocation &location)
+	{
+		const double x = point.getX();
+		const double y = point.getY();
+		return x >= minX && x < maxX && y >= minY && y < maxY &&
+			   cm->worldToMap(x, y, location.x, location.y);
+	};
+
 	costmap_2d::MapLocation mapStart;
-	bool                    prevMapLocationError = !cm->worldToMap(pointTransformed.getX(), pointTransformed.getY(), mapStart.x, mapStart.y);
+	bool                    prevMapLocationError = !worldToMap(pointTransformed, mapStart);
 
 	// Loop through each sequential pair of coordinate, summing up the value at each costmap
 	// grid entry. The total obstacle cost for the path is the sum of the cost at each
@@ -264,7 +280,7 @@ bool ObstacleCostImplCpu<T>::calculate(std::vector<T> &arcSegCosts,
 		// from a real world (in meters) position to an x and y
 		// index into the array of those grid cells.
 		costmap_2d::MapLocation mapEnd;
-		const bool currMapLocationError = !cm->worldToMap(pointTransformed.getX(), pointTransformed.getY(), mapEnd.x, mapEnd.y);
+		const bool currMapLocationError = !worldToMap(pointTransformed, mapEnd);
 
 		if (prevMapLocationError || currMapLocationError)
 		{

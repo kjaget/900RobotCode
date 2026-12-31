@@ -1,6 +1,7 @@
+#include <algorithm>
+
 #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 
-#include "base_trajectory/cudat_def.cuh"
 #include "base_trajectory/cuda_mem_utils.cuh"
 #include "base_trajectory/cuda_utils.h"
 #include "base_trajectory/obstacle_cost_impl_cuda.h"
@@ -141,263 +142,39 @@ private:
   int den_, num_, numadd_, numpixels_;
 };
 
-// inspired From tf2/LinearMath/Vector3.h, Transform.h, Matrix3x3.h :
-/*
-Copyright (c) 2003-2006 Gino van den Bergen / Erwin Coumans  http://continuousphysics.com/Bullet/
-
-This software is provided 'as-is', without any express or implied warranty.
-In no event will the authors be held liable for any damages arising from the use of this software.
-Permission is granted to anyone to use this software for any purpose,
-including commercial applications, and to alter it and redistribute it freely,
-subject to the following restrictions:
-
-1. The origin of this software must not be misrepresented; you must not claim that you wrote the original software. If you use this software in a product, an acknowledgment in the product documentation would be appreciated but is not required.
-2. Altered source versions must be plainly marked as such, and must not be misrepresented as being the original software.
-3. This notice may not be removed or altered from any source distribution.
-*/
-class Vector2
-{
-	public:
-		__host__ __device__ Vector2() { }
-		__host__ __device__ Vector2(const float x, const float y)
-		{
-			m_floats[0] = x;
-			m_floats[1] = y;
-		}
-		Vector2(const tf2::Vector3 &v_in)
-		{
-			m_floats[0] = v_in.getX();
-			m_floats[1] = v_in.getY();
-		}
-		__host__ __device__ float getX() const { return m_floats[0]; }
-		__host__ __device__ float getY() const { return m_floats[1]; }
-		__host__ __device__ void  setX(const float x) { m_floats[0] = x;};
-		__host__ __device__ void  setY(const float y) { m_floats[1] = y;};
-		/**@brief Return the dot product
-		 * @param v The other vector in the dot product */
-		__device__ float dot(const Vector2& v) const
-		{
-			return m_floats[0] * v.m_floats[0] + m_floats[1] * v.m_floats[1];
-		}
-		void setValue(const float x, const float y)
-		{
-			m_floats[0]=x;
-			m_floats[1]=y;
-		}
-	private:
-		float m_floats[2];
-};
-// Original comments from tf2/LinearMath/Matrix3x3.h:
-/*
-Copyright (c) 2003-2006 Gino van den Bergen / Erwin Coumans  http://continuousphysics.com/Bullet/
-
-This software is provided 'as-is', without any express or implied warranty.
-In no event will the authors be held liable for any damages arising from the use of this software.
-Permission is granted to anyone to use this software for any purpose,
-including commercial applications, and to alter it and redistribute it freely,
-subject to the following restrictions:
-
-1. The origin of this software must not be misrepresented; you must not claim that you wrote the original software. If you use this software in a product, an acknowledgment in the product documentation would be appreciated but is not required.
-2. Altered source versions must be plainly marked as such, and must not be misrepresented as being the original software.
-3. This notice may not be removed or altered from any source distribution.
-*/
-class Matrix2x2 {
-public:
-	__host__ __device__ Matrix2x2() { }
-	Matrix2x2(const tf2::Matrix3x3& other)
-	{
-		m_el[0] = other.getRow(0);
-		m_el[1] = other.getRow(1);
-	}
-	__host__ __device__ Matrix2x2(const Matrix2x2& other)
-	{
-		m_el[0] = other.m_el[0];
-		m_el[1] = other.m_el[1];
-	}
-
-	/** @brief Get a mutable reference to a row of the matrix as a vector
-	*  @param i Row number 0 indexed */
-	__device__ Vector2&  operator[](int i)
-	{
-		return m_el[i];
-	}
-
-	/** @brief Get a const reference to a row of the matrix as a vector
-	*  @param i Row number 0 indexed */
-	__device__ const Vector2& operator[](int i) const
-	{
-		return m_el[i];
-	}
-	void setRotation(const tf2::Quaternion& q)
-	{
-		const float d = q.length2();
-		tf2FullAssert(d != float(0.0));
-		const float s = float(2.0) / d;
-		const float xs = q.x() * s,   ys = q.y() * s,   zs = q.z() * s;
-		const float                                     wz = q.w() * zs;
-		const float xx = q.x() * xs,  xy = q.x() * ys;
-		const float yy = q.y() * ys,                    zz = q.z() * zs;
-		setValue(float(1.0) - (yy + zz), xy - wz,
-			xy + wz, float(1.0) - (xx + zz));
-	}
-
-	void setValue(const float xx, const float xy,
-				  const float yx, const float yy)
-	{
-		m_el[0].setValue(xx, xy);
-		m_el[1].setValue(yx, yy);
-	}
-private:
-	///Data storage for the matrix, each vector is a row of the matrix
-		Vector2 m_el[2];
-};
-
-// Original comments from tf2/LinearMath/Transform.h
-/*
-Copyright (c) 2003-2006 Gino van den Bergen / Erwin Coumans  http://continuousphysics.com/Bullet/
-
-This software is provided 'as-is', without any express or implied warranty.
-In no event will the authors be held liable for any damages arising from the use of this software.
-Permission is granted to anyone to use this software for any purpose,
-including commercial applications, and to alter it and redistribute it freely,
-subject to the following restrictions:
-
-1. The origin of this software must not be misrepresented; you must not claim that you wrote the original software. If you use this software in a product, an acknowledgment in the product documentation would be appreciated but is not required.
-2. Altered source versions must be plainly marked as such, and must not be misrepresented as being the original software.
-3. This notice may not be removed or altered from any source distribution.
-*/
-class Transform2D {
-	public:
-		__host__ __device__ Transform2D() { }
-		Transform2D(const tf2::Transform &t_in)
-		  : m_basis(t_in.getBasis())
-		  , m_origin(t_in.getOrigin())
-		{
-		}
-		/**@brief Return the transform of the vector */
-		__device__ Vector2 operator()(const Vector2& x) const
-		{
-			return Vector2(m_basis[0].dot(x) + m_origin.getX(),
-						   m_basis[1].dot(x) + m_origin.getY());
-		}
-
-		/**@brief Return the transform of the vector */
-		__device__ Vector2 operator*(const Vector2& x) const
-		{
-			return (*this)(x);
-		}
-		void setOrigin(const Vector2 &origin)
-		{
-			m_origin = origin;
-		}
-		void setRotation(const tf2::Quaternion& q)
-		{
-			m_basis.setRotation(q);
-		}
-
-	private:
-		///Storage for the rotation
-		Matrix2x2 m_basis;
-		///Storage for the translation
-		Vector2   m_origin;
-};
-
-void fromMsg(const geometry_msgs::Vector3& in, Vector2& out);
-void fromMsg(const geometry_msgs::Transform& in, Transform2D& out);
-
-struct XYCoord
-{
-	CudaT x;
-	CudaT y;
-};
-
+// Walk the grid cells between each pair of consecutive path samples and
+// average the potential found there. This has to give the same results as
+// ObstacleCostImplCpu
 template <class T>
-struct CudaCostMap
-{
-	private:
-		unsigned int size_x_;
-		unsigned int size_y_;
-		T resolution_;
-		T origin_x_;
-		T origin_y_;
-	public:
-		__host__ __device__
-		CudaCostMap(const costmap_2d::Costmap2D *costmap)
-			: size_x_(costmap->getSizeInCellsX())
-			, size_y_(costmap->getSizeInCellsY())
-			, resolution_(costmap->getResolution())
-			, origin_x_(costmap->getOriginX())
-			, origin_y_(costmap->getOriginY())
-		{
-		}
-		__device__
-		bool worldToMap(T wx, T wy, unsigned int& mx, unsigned int& my) const
-		{
-			if (wx < origin_x_ || wy < origin_y_)
-				return false;
-
-			mx = (unsigned int)((wx - origin_x_) / resolution_);
-			my = (unsigned int)((wy - origin_y_) / resolution_);
-
-			if (mx < size_x_ && my < size_y_)
-				return true;
-
-			return false;
-		}
-		__device__
-		unsigned int getSizeInCellsX() const
-		{
-			return size_x_;
-		}
-
-};
-
 __global__
-void calculateKernel(CudaT *arcSegCosts,
-		const CudaCostMap<CudaT> cm,
-		const Transform2D pathToMapTransform,
+void calculateKernel(T *arcSegCosts,
+		const CellCoord *cells,
 		const unsigned int *potentials,
-		const XYCoord *xyCoords,
-		const size_t N
-
-		)
+		const unsigned int cmSizeInCellsX,
+		const size_t N)
 {
 	const size_t tid = blockIdx.x * blockDim.x + threadIdx.x;
-	if (tid == 0) {arcSegCosts[0] = 0; return; }
-	if (tid >= N) return;
+	if (tid >= N)
+		return;
+	arcSegCosts[tid] = 0;
+	if (tid == 0)
+		return;
 
-	Vector2 prevPointIn(xyCoords[tid - 1].x, xyCoords[tid - 1].y);
-	Vector2 prevPointTransformed = pathToMapTransform * prevPointIn;
-
-	Vector2 pointIn(xyCoords[tid].x, xyCoords[tid].y);
-	Vector2 pointTransformed = pathToMapTransform * pointIn;
-
-	auto thisCost = arcSegCosts[tid];
-	thisCost = 0;
-
-	// Then translate from map world coords to map
-	// grid cell coordinates ... The map is a grid of
-	// equally sized squares.  The worldToMap converts
-	// from a real world (in meters) position to an x and y
-	// index into the array of those grid cells.
-	unsigned int mapStartX;
-	unsigned int mapStartY;
-	unsigned int mapEndX;
-	unsigned int mapEndY;
-	if (!cm.worldToMap(prevPointTransformed.getX(), prevPointTransformed.getY(), mapStartX, mapStartY) ||
-		!cm.worldToMap(pointTransformed.getX(), pointTransformed.getY(), mapEndX, mapEndY))
+	const CellCoord start = cells[tid - 1];
+	const CellCoord end = cells[tid];
+	if ((start.x < 0) || (end.x < 0))
 	{
 		// Large penalty for going off-map, seems to be caused by extra-curvy paths
-		thisCost = 1e15;
+		arcSegCosts[tid] = 1e5;
 		return;
 	}
 
+	unsigned long long segCosts = 0;
 	size_t mapSquaresHit = 0;
-	const auto cmSizeInCellsX = cm.getSizeInCellsX();
 
 	// An iterator which moves along the line, hitting each
 	// integer x,y coordinate exactly once
-	LineIterator lineIt(mapStartX, mapStartY, mapEndX, mapEndY);
+	LineIterator lineIt(start.x, start.y, end.x, end.y);
 
 	// Start of this segment will be the same coord
 	// as the end of the last one. Avoid double-counting the
@@ -408,16 +185,13 @@ void calculateKernel(CudaT *arcSegCosts,
 		lineIt.advance();
 	while (lineIt.isValid())
 	{
-		const auto mapXIndex = lineIt.getX();
-		const auto mapYIndex = lineIt.getY();
-		const auto mapCost = potentials[mapYIndex * cmSizeInCellsX + mapXIndex];
-		thisCost += mapCost;
+		segCosts += potentials[lineIt.getY() * cmSizeInCellsX + lineIt.getX()];
 		mapSquaresHit += 1;
 		lineIt.advance();
 	}
 	if (mapSquaresHit)
 	{
-		thisCost /= static_cast<CudaT>(mapSquaresHit) * static_cast<CudaT>(4.0);
+		arcSegCosts[tid] = segCosts / (static_cast<T>(mapSquaresHit) * static_cast<T>(4.0));
 	}
 }
 
@@ -432,9 +206,9 @@ ObstacleCostImplCuda<T>::~ObstacleCostImplCuda()
 {
 	cudaSafeCall(cudaStreamDestroy(cudaStream_));
 	if (dArcSegCosts_) cudaSafeCall(cudaFree(dArcSegCosts_));
-	if (hArcSegCosts_) cudaSafeCall(cudaFree(hArcSegCosts_));
-	if (dXYCoords_) cudaSafeCall(cudaFree(dXYCoords_));
-	if (hXYCoords_) cudaSafeCall(cudaFree(hXYCoords_));
+	if (hArcSegCosts_) cudaSafeCall(cudaFreeHost(hArcSegCosts_));
+	if (dCells_) cudaSafeCall(cudaFree(dCells_));
+	if (hCells_) cudaSafeCall(cudaFreeHost(hCells_));
 	if (dPotentials_) cudaSafeCall(cudaFree(dPotentials_));
 }
 
@@ -446,14 +220,14 @@ bool ObstacleCostImplCuda<T>::calculate(std::vector<T> &arcSegCosts,
 								const std::vector<SegmentState<T>> &xStates,
 								const std::vector<SegmentState<T>> &yStates)
 {
-	if (!costmap)
+	const size_t N = xStates.size();
+	arcSegCosts.assign(N, static_cast<T>(0));
+	if (!costmap || (N == 0))
 	{
-		arcSegCosts.resize(xStates.size(), static_cast<T>(0));
 		return true;
 	}
-	// Create device cudaT arcSegCosts array, uninitialized
-	reallocDeviceMemory(dArcSegCosts_, dArcSegCostsCapacity_, sizeof(CudaT) * xStates.size());
 	const auto cm = costmap->getCostmap();
+
 	reallocDeviceMemory(dPotentials_, dPotentialsCapacity_, sizeof(potentials[0]) * potentials.size());
 	cudaSafeCall(cudaMemcpyAsync(dPotentials_,
 				potentials.data(),
@@ -461,48 +235,63 @@ bool ObstacleCostImplCuda<T>::calculate(std::vector<T> &arcSegCosts,
 				cudaMemcpyHostToDevice,
 				cudaStream_));
 
-	// TODO - raw memcpy from xStates, yStates, cast to float in kernel before using?
-	// Saves the intermediate host buffer, but 2x memcpy size
-	reallocHostPinnedMemory(hXYCoords_, hXYCoordsCapacity_, sizeof(hXYCoords_[0]) * xStates.size());
-	reallocDeviceMemory(dXYCoords_, dXYCoordsCapacity_, sizeof(dXYCoords_[0]) * xStates.size());
-	for (size_t i = 0; i < xStates.size(); i++)
+	// Convert from path coordinates to map cells on the host. It's cheap, and
+	// keeps the math (and its handling of bad values) the same as the CPU
+	// version. Coordinates are converted to the map frame, then to a grid
+	// cell
+	tf2::Transform pathToMapTransform;
+	tf2::fromMsg(pathToMapTransformMsg.transform, pathToMapTransform);
+	// Costmap2D::worldToMap only rejects coordinates below the origin before
+	// casting to an integer, so NaN and huge values have to be caught here.
+	// NaN fails every comparison
+	const double minX = cm->getOriginX();
+	const double minY = cm->getOriginY();
+	const double maxX = minX + cm->getSizeInCellsX() * cm->getResolution();
+	const double maxY = minY + cm->getSizeInCellsY() * cm->getResolution();
+
+	reallocHostPinnedMemory(hCells_, hCellsCapacity_, sizeof(hCells_[0]) * N);
+	reallocDeviceMemory(dCells_, dCellsCapacity_, sizeof(dCells_[0]) * N);
+	for (size_t i = 0; i < N; i++)
 	{
-		hXYCoords_[i].x = xStates[i].position;
-		hXYCoords_[i].y = yStates[i].position;
+		const tf2::Vector3 point = pathToMapTransform * tf2::Vector3(xStates[i].position, yStates[i].position, 0);
+		const double x = point.getX();
+		const double y = point.getY();
+		unsigned int mx;
+		unsigned int my;
+		if (x >= minX && x < maxX && y >= minY && y < maxY && cm->worldToMap(x, y, mx, my))
+		{
+			hCells_[i] = {static_cast<int>(mx), static_cast<int>(my)};
+		}
+		else
+		{
+			hCells_[i] = {-1, -1};
+		}
 	}
-	cudaSafeCall(cudaMemcpyAsync(dXYCoords_,
-				hXYCoords_,
-				sizeof(hXYCoords_[0]) * xStates.size(),
+	cudaSafeCall(cudaMemcpyAsync(dCells_,
+				hCells_,
+				sizeof(hCells_[0]) * N,
 				cudaMemcpyHostToDevice,
 				cudaStream_));
 
 	// Call kernel
-	Transform2D pathToMapTransform;
-	fromMsg(pathToMapTransformMsg.transform, pathToMapTransform);
+	reallocDeviceMemory(dArcSegCosts_, dArcSegCostsCapacity_, sizeof(T) * N);
 	constexpr size_t THREADS_PER_BLOCK = 128;
-	calculateKernel<<<numBlocks(THREADS_PER_BLOCK, xStates.size()), THREADS_PER_BLOCK, 0, cudaStream_>>>
+	calculateKernel<T><<<numBlocks(THREADS_PER_BLOCK, N), THREADS_PER_BLOCK, 0, cudaStream_>>>
 		(dArcSegCosts_,
-		 CudaCostMap<CudaT>(cm),
-		 pathToMapTransform,
+		 dCells_,
 		 dPotentials_,
-		 dXYCoords_,
-		 xStates.size());
+		 cm->getSizeInCellsX(),
+		 N);
 
-	// create host cudaT arcSegCosts
-	reallocHostPinnedMemory(hArcSegCosts_, hArcSegCostsCapacity_, sizeof(CudaT) * xStates.size());
+	reallocHostPinnedMemory(hArcSegCosts_, hArcSegCostsCapacity_, sizeof(T) * N);
 	cudaSafeCall(cudaMemcpyAsync(hArcSegCosts_,
 				dArcSegCosts_,
-				sizeof(hArcSegCosts_[0]) * xStates.size(),
+				sizeof(T) * N,
 				cudaMemcpyDeviceToHost,
 				cudaStream_));
-	arcSegCosts.resize(xStates.size(), static_cast<T>(0));
 
-	// copy back into arcSegCosts return array, calc total
 	cudaSafeCall(cudaStreamSynchronize(cudaStream_));
-	for (size_t i = 0; i < arcSegCosts[i]; i++)
-	{
-		arcSegCosts[i] = hArcSegCosts_[i];
-	}
+	std::copy(hArcSegCosts_, hArcSegCosts_ + N, arcSegCosts.begin());
 
 	return true;
 }

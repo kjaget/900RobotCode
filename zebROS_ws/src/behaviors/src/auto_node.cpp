@@ -679,9 +679,9 @@ class AutoNode {
 					vel_pose.header.frame_id = "map";
 					vel_pose.pose.position.x = point[5];
 					vel_pose.pose.position.y = point[6];
-					tf2::Quaternion velQ;
-					velQ.setRPY(0, 0, point[4]);
-					vel_pose.pose.orientation = tf2::toMsg(velQ);
+					// Velocity path convention: x/y = linear velocity, z = yaw rate, orientation = identity
+					vel_pose.pose.position.z = point[4];
+					vel_pose.pose.orientation.w = 1.0;
 					vel_pose.header.stamp = ros::Time(point[0]);
 					vel_pose.header.seq = i;
 					vel_path_msg.poses.push_back(vel_pose);
