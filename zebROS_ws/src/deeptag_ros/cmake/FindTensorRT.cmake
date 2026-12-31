@@ -52,14 +52,20 @@ endif()
 
 mark_as_advanced(TensorRT_INCLUDE_DIR)
 
-if(TensorRT_INCLUDE_DIR AND EXISTS "${TensorRT_INCLUDE_DIR}/NvInfer.h")
-    file(STRINGS "${TensorRT_INCLUDE_DIR}/NvInfer.h" TensorRT_MAJOR REGEX "^#define NV_TENSORRT_MAJOR [0-9]+.*$")
-    file(STRINGS "${TensorRT_INCLUDE_DIR}/NvInfer.h" TensorRT_MINOR REGEX "^#define NV_TENSORRT_MINOR [0-9]+.*$")
-    file(STRINGS "${TensorRT_INCLUDE_DIR}/NvInfer.h" TensorRT_PATCH REGEX "^#define NV_TENSORRT_PATCH [0-9]+.*$")
-
-    string(REGEX REPLACE "^#define NV_TENSORRT_MAJOR ([0-9]+).*$" "\\1" TensorRT_VERSION_MAJOR "${TensorRT_MAJOR}")
-    string(REGEX REPLACE "^#define NV_TENSORRT_MINOR ([0-9]+).*$" "\\1" TensorRT_VERSION_MINOR "${TensorRT_MINOR}")
-    string(REGEX REPLACE "^#define NV_TENSORRT_PATCH ([0-9]+).*$" "\\1" TensorRT_VERSION_PATCH "${TensorRT_PATCH}")
+# The version moved from NvInfer.h to NvInferVersion.h. TensorRT 11 defines it as
+#   #define TRT_MAJOR_ENTERPRISE 11
+#   #define NV_TENSORRT_MAJOR TRT_MAJOR_ENTERPRISE
+if(TensorRT_INCLUDE_DIR AND EXISTS "${TensorRT_INCLUDE_DIR}/NvInferVersion.h")
+    file(READ "${TensorRT_INCLUDE_DIR}/NvInferVersion.h" _TensorRT_VERSION_HEADER)
+elseif(TensorRT_INCLUDE_DIR AND EXISTS "${TensorRT_INCLUDE_DIR}/NvInfer.h")
+    file(READ "${TensorRT_INCLUDE_DIR}/NvInfer.h" _TensorRT_VERSION_HEADER)
+endif()
+if(_TensorRT_VERSION_HEADER)
+    foreach(_part MAJOR MINOR PATCH)
+        if(_TensorRT_VERSION_HEADER MATCHES "#define (NV_TENSORRT_${_part}|TRT_${_part}_ENTERPRISE) ([0-9]+)")
+            set(TensorRT_VERSION_${_part} "${CMAKE_MATCH_2}")
+        endif()
+    endforeach()
     set(TensorRT_VERSION_STRING "${TensorRT_VERSION_MAJOR}.${TensorRT_VERSION_MINOR}.${TensorRT_VERSION_PATCH}")
 endif()
 

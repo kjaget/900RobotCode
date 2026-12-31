@@ -54,6 +54,7 @@ static void readDebugImageChannel(const std::string &fileName, cv::Mat &mat)
 }
 #endif
 
+#if NV_TENSORRT_MAJOR < 11
 DetectionEngineCalibrator::DetectionEngineCalibrator(int32_t batchSize, int32_t inputW, int32_t inputH, cudaStream_t stream, const std::string &calibDataDirPath, const std::string &calibTableName, const std::string &inputBlobName,
                                                      bool readCache)
     : Int8EntropyCalibrator2(batchSize, inputW, inputH, stream, calibDataDirPath, calibTableName, inputBlobName, readCache)
@@ -129,6 +130,7 @@ void DetectionEngineCalibrator::blobFromGpuImages(const std::vector<GpuImageView
 #endif
 #endif
 }
+#endif
 
 template <size_t NUM_TILES, bool USE_SCALED_IMAGE>
 DetectionEngine<NUM_TILES, USE_SCALED_IMAGE>::DetectionEngine(const Options &options)

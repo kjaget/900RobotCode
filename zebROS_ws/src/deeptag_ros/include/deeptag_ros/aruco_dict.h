@@ -7,13 +7,13 @@
 #include <optional>
 #include <vector>
 
-#include "opencv2/aruco/dictionary.hpp"
+#include "deeptag_ros/opencv_aruco.h"
 // Class which stores binary tag values -> decimal tag ID mappings for a given
 // dictionary type (e.g. 16h5 or 36h11)
 class ArucoDict
 {
 public:
-    explicit ArucoDict(const cv::aruco::PREDEFINED_DICTIONARY_NAME dictType);
+    explicit ArucoDict(const ArucoDictionaryName dictType);
     ArucoDict(const ArucoDict &other) = delete;
     ArucoDict(ArucoDict &&other) noexcept = delete;
 

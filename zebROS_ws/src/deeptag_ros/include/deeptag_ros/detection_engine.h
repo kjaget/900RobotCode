@@ -2,6 +2,7 @@
 #define DETECTION_ENGINE_INC__
 
 #include "deeptag_ros/engine.h"
+#if NV_TENSORRT_MAJOR < 11
 class DetectionEngineCalibrator : public Int8EntropyCalibrator2
 {
 public:
@@ -23,6 +24,9 @@ public:
 private:
     void blobFromGpuImages(const std::vector<GpuImageView>& batchInput) override;
 };
+#else
+class DetectionEngineCalibrator : public Int8EntropyCalibrator2 {};
+#endif
 
 template <size_t NUM_TILES, bool USE_SCALED_IMAGE>
 class DetectionEngine : public Engine<DetectionEngineCalibrator>

@@ -1,3 +1,5 @@
+# For TensorRT 10. With TensorRT 11 the code builds its engines from <model>_fp16.onnx, made by
+# deeptag_ros/models/make_fp16_onnx.py, and these commands don't apply
 # To generate engine files, run this script
 # Then run deeptag_ros and see what specific int8 file name it wants (e.g. Searching for engine file with name: /home/ubuntu/.900RobotCode.readonly/zebROS_ws/src/deeptag_ros/models/arucotag_roi_detector.engine.NVIDIAGeForceRTX4060LaptopGPU.int8.4.4)
 # ln -s arucotag_roi_detector_int8_batch4.engine aruco_roi_detector.engine.NVIDIAGeForceRTX4060LaptopGPU.int8.4.4

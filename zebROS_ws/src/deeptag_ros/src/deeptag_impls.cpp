@@ -17,18 +17,18 @@ Timings &DeepTagImplBase::getTimings(void)
     return m_timings;
 }
 
-static cv::aruco::PREDEFINED_DICTIONARY_NAME deepTagTypeToCVName(const DeepTagType type)
+static ArucoDictionaryName deepTagTypeToCVName(const DeepTagType type)
 {
     switch (type)
     {
     case DeepTagType::APRILTAG_16H5:
-        return cv::aruco::PREDEFINED_DICTIONARY_NAME::DICT_APRILTAG_16h5;
+        return cv::aruco::DICT_APRILTAG_16h5;
     case DeepTagType::APRILTAG_25H9:
-        return cv::aruco::PREDEFINED_DICTIONARY_NAME::DICT_APRILTAG_25h9;
+        return cv::aruco::DICT_APRILTAG_25h9;
     case DeepTagType::APRILTAG_36H10:
-        return cv::aruco::PREDEFINED_DICTIONARY_NAME::DICT_APRILTAG_36h10;
+        return cv::aruco::DICT_APRILTAG_36h10;
     case DeepTagType::APRILTAG_36H11:
-        return cv::aruco::PREDEFINED_DICTIONARY_NAME::DICT_APRILTAG_36h11;
+        return cv::aruco::DICT_APRILTAG_36h11;
     default:
         throw std::runtime_error("Invalid tag type");
     }

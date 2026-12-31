@@ -17,6 +17,7 @@
 #include "opencv2/highgui.hpp"             // for imshow, waitKey
 #endif
 
+#if NV_TENSORRT_MAJOR < 11
 DecoderEngineCalibrator::DecoderEngineCalibrator(
     int32_t batchSize, int32_t inputW, int32_t inputH, cudaStream_t stream,
     const std::string &calibDataDirPath, const std::string &calibTableName,
@@ -32,6 +33,7 @@ void DecoderEngineCalibrator::blobFromGpuImages(const std::vector<GpuImageView> 
     std::cerr << "Error: the decoder can't be calibrated here, it needs a .calib file next to the ONNX file" << std::endl;
     throw std::logic_error("Decoder calibration is not implemented");
 }
+#endif
 
 DecoderEngine::DecoderEngine(const Options &options)
     : Engine(options)

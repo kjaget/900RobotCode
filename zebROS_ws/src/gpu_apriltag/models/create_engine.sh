@@ -1,3 +1,5 @@
+# For TensorRT 10. With TensorRT 11 the code builds its engines from <model>_fp16.onnx, made by
+# deeptag_ros/models/make_fp16_onnx.py, and these commands don't apply
 # Build the engine files for the DeepTag decoder. The code also does this by itself the first time it runs
 # usage: ./create_engine.sh <GPU name>    as it is in the "Searching for engine file with name" messages the code prints,
 #        e.g. NVIDIAGeForceRTX3080Ti

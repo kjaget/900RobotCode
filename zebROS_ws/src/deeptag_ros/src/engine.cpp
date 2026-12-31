@@ -56,6 +56,17 @@ static std::string crc32Hex(const std::vector<char> &data) {
     return hex;
 }
 
+// Name of the ONNX file which has the weights in the requested precision
+static std::string onnxFilenameForPrecision(const std::string &onnxModelFilename, [[maybe_unused]] const Precision precision) {
+#if NV_TENSORRT_MAJOR >= 11
+    const std::string suffix = (precision == Precision::FP16) ? "_fp16" : (precision == Precision::INT8) ? "_int8" : "";
+    const auto dot = onnxModelFilename.find_last_of('.');
+    return onnxModelFilename.substr(0, dot) + suffix + onnxModelFilename.substr(dot);
+#else
+    return onnxModelFilename; // the engine builder converts it
+#endif
+}
+
 template<class CALIBRATOR>
 Engine<CALIBRATOR>::Engine(const Options &options)
     : m_options(options)
@@ -72,7 +83,7 @@ bool Engine<CALIBRATOR>::build(const std::string &modelPath, const std::string &
     m_engineName = serializeEngineOptions(m_options, modelPath, onnxModelFilename);
     std::cout << "Searching for engine file with name: " << m_engineName << std::endl;
 
-    const std::string onnxModelPath = modelPath + "/" + onnxModelFilename;
+    const std::string onnxModelPath = modelPath + "/" + onnxFilenameForPrecision(onnxModelFilename, m_options.precision);
     // CRC of the ONNX file the engine was built from, to catch a model retrained under the same name
     const std::string crcPath = m_engineName + ".onnxcrc";
 
@@ -101,6 +112,13 @@ bool Engine<CALIBRATOR>::build(const std::string &modelPath, const std::string &
     }
 
     if (!doesFileExist(onnxModelPath)) {
+#if NV_TENSORRT_MAJOR >= 11
+        if (m_options.precision != Precision::FP32) {
+            throw std::runtime_error("Could not find model at path: " + onnxModelPath +
+                                     ". TensorRT 11 can't change a model's precision, so FP16 and INT8 need their own ONNX file. "
+                                     "deeptag_ros/models/make_fp16_onnx.py makes the FP16 one");
+        }
+#endif
         throw std::runtime_error("Could not find model at path: " + onnxModelPath);
     }
 
@@ -114,10 +132,15 @@ bool Engine<CALIBRATOR>::build(const std::string &modelPath, const std::string &
         return false;
     }
 
+#if NV_TENSORRT_MAJOR >= 11
+    // Networks always have an explicit batch size and are always strongly typed
+    constexpr uint32_t networkFlags = 0;
+#else
     // Define an explicit batch size and then create the network (implicit batch size is deprecated).
     // More info here: https://docs.nvidia.com/deeplearning/tensorrt/developer-guide/index.html#explicit-implicit-batch
-    auto explicitBatch = 1U << static_cast<uint32_t>(NetworkDefinitionCreationFlag::kEXPLICIT_BATCH);
-    auto network = std::unique_ptr<nvinfer1::INetworkDefinition>(builder->createNetworkV2(explicitBatch));
+    constexpr uint32_t networkFlags = 1U << static_cast<uint32_t>(NetworkDefinitionCreationFlag::kEXPLICIT_BATCH);
+#endif
+    auto network = std::unique_ptr<nvinfer1::INetworkDefinition>(builder->createNetworkV2(networkFlags));
     if (!network) {
         std::cout << "Could not create network" << std::endl;
         return false;
@@ -189,14 +212,16 @@ bool Engine<CALIBRATOR>::build(const std::string &modelPath, const std::string &
         int32_t inputC = inputDims.d[1];
         int32_t inputH = inputDims.d[2];
         int32_t inputW = inputDims.d[3];
+        const auto [minW, optW, maxW] = inputW == -1 ? m_options.inputWidths : std::array<int32_t, 3>{inputW, inputW, inputW};
 
         // Specify the optimization profile
-        optProfile->setDimensions(inputName, OptProfileSelector::kMIN, Dims4(m_options.optBatchSize, inputC, inputH, inputW));
-        optProfile->setDimensions(inputName, OptProfileSelector::kOPT, Dims4(m_options.optBatchSize, inputC, inputH, inputW));
-        optProfile->setDimensions(inputName, OptProfileSelector::kMAX, Dims4(m_options.optBatchSize, inputC, inputH, inputW));
+        optProfile->setDimensions(inputName, OptProfileSelector::kMIN, Dims4(m_options.optBatchSize, inputC, inputH, minW));
+        optProfile->setDimensions(inputName, OptProfileSelector::kOPT, Dims4(m_options.optBatchSize, inputC, inputH, optW));
+        optProfile->setDimensions(inputName, OptProfileSelector::kMAX, Dims4(m_options.optBatchSize, inputC, inputH, maxW));
     }
     config->addOptimizationProfile(optProfile);
 
+#if NV_TENSORRT_MAJOR < 11
     // Set the precision level
     if (m_options.precision == Precision::FP16) {
         // Ensure the GPU supports FP16 inference
@@ -226,11 +251,12 @@ bool Engine<CALIBRATOR>::build(const std::string &modelPath, const std::string &
         const auto inputDims = input->getDimensions();
         const auto calibrationFileName = modelPath + "/" + onnxModelFilename.substr(0, onnxModelFilename.find_last_of('.')) + ".calib";
 
-        m_calibrator = std::make_unique<CALIBRATOR>(m_options.calibrationBatchSize, inputDims.d[3], inputDims.d[2], m_inferenceCudaStream,
+        m_calibrator = std::make_unique<CALIBRATOR>(m_options.calibrationBatchSize, inputDims.d[3] == -1 ? m_options.inputWidths[1] : inputDims.d[3], inputDims.d[2], m_inferenceCudaStream,
                                                     m_options.calibrationDataDirectoryPath, calibrationFileName,
                                                     inputName);
         config->setInt8Calibrator(m_calibrator.get());
     }
+#endif
 
     // CUDA stream used for profiling by the builder.
     cudaStream_t profileStream;
@@ -632,6 +658,11 @@ std::string Engine<CALIBRATOR>::serializeEngineOptions(const Options &options, c
         engineName += ".int8";
     }
 
+#if NV_TENSORRT_MAJOR >= 11
+    // Engines only load in the TensorRT version which built them, so a JetPack update needs new ones
+    engineName += ".trt" + std::to_string(NV_TENSORRT_MAJOR) + "." + std::to_string(NV_TENSORRT_MINOR) + "." + std::to_string(NV_TENSORRT_PATCH);
+#endif
+
     engineName += "." + std::to_string(options.maxBatchSize);
     engineName += "." + std::to_string(options.optBatchSize);
 
@@ -746,6 +777,7 @@ cv::Mat Engine<CALIBRATOR>::getDebugImage(const size_t imageIdx)
     }
 }
 
+#if NV_TENSORRT_MAJOR < 11
 Int8EntropyCalibrator2::Int8EntropyCalibrator2(int32_t batchSize, int32_t inputW, int32_t inputH,
                                                cudaStream_t cudaStream,
                                                const std::string &calibDataDirPath,
@@ -852,7 +884,7 @@ void Int8EntropyCalibrator2::writeCalibrationCache(const void *ptr, std::size_t 
 Int8EntropyCalibrator2::~Int8EntropyCalibrator2() {
     cudaSafeCall(cudaFree(m_deviceInput));
 };
-
+#endif
 
 #include "deeptag_ros/detection_engine.h"
 template class Engine<DetectionEngineCalibrator>;

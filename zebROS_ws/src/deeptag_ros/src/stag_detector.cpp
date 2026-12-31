@@ -55,7 +55,7 @@ void STagDetector<NUM_TILES, USE_SCALED_IMAGE>::initEngine(const std::string &mo
     Options detectOptions;
     // Specify what precision to use for inference
     // FP16 is approximately twice as fast as FP32.
-    detectOptions.precision = Precision::INT8;
+    detectOptions.precision = Precision::FP16;
     // If using INT8 precision, must specify path to directory containing calibration data.
     detectOptions.calibrationDataDirectoryPath = "/home/ubuntu";
     // Use NUM_TILES input-sized images tiles plus one copy of the full image resized

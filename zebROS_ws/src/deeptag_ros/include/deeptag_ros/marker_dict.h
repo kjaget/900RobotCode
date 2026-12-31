@@ -1,7 +1,7 @@
 #ifndef MARKER_DICT_INC__
 #define MARKER_DICT_INC__
 
-#include "opencv2/aruco/dictionary.hpp"
+#include "deeptag_ros/opencv_aruco.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -18,7 +18,7 @@ template<size_t GRID_SIZE, class UNIT_TAG_TEMPLATE, class CODEBOOK>
 class MarkerDict
 {
 public:
-    explicit MarkerDict(const cv::aruco::PREDEFINED_DICTIONARY_NAME dictionaryName);
+    explicit MarkerDict(const ArucoDictionaryName dictionaryName);
     MarkerDict(const MarkerDict &other) = delete;
     MarkerDict(MarkerDict &&other) noexcept = delete;
 

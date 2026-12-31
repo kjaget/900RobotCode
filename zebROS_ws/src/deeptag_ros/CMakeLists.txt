@@ -43,7 +43,6 @@ set(CUDA_TOOLKIT_ROOT_DIR /usr/local/cuda)
 find_package(TensorRT REQUIRED)
 find_package(CUDA REQUIRED)
 find_package(OpenCV REQUIRED)
-find_library(LIBNVTOOLSEXT nvToolsExt PATHS ${CMAKE_CUDA_IMPLICIT_LINK_DIRECTORIES})
 
 ## Uncomment this if the package has a setup.py. This macro ensures
 ## modules and global scripts declared therein get installed
@@ -204,7 +203,7 @@ add_library(deeptag SHARED
 # add_dependencies(tensorrt_api_cpp ${tensorrt_api_cpp_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
 
 # target_include_directories(deeptag PUBLIC ${OpenCV_INCLUDE_DIRS} ${CUDA_INCLUDE_DIRS} ${TensorRT_INCLUDE_DIRS})
-target_link_libraries(deeptag PUBLIC ${OpenCV_LIBS} ${CUDA_LIBRARIES} ${CMAKE_THREAD_LIBS_INIT} ${TensorRT_LIBRARIES} ${LIBNVTOOLSEXT})
+target_link_libraries(deeptag PUBLIC ${OpenCV_LIBS} ${CUDA_LIBRARIES} ${CMAKE_THREAD_LIBS_INIT} ${TensorRT_LIBRARIES} ${CMAKE_DL_LIBS})
 set_target_properties(deeptag PROPERTIES CUDA_ARCHITECTURES "${DEEPTAG_CUDA_ARCHITECTURES}")
 set_property(TARGET deeptag PROPERTY CUDA_SEPARABLE_COMPILATION ON)
 

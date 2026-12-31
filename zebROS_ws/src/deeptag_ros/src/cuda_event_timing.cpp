@@ -1,6 +1,6 @@
 #include "deeptag_ros/cuda_event_timing.h"
 #include "deeptag_ros/cuda_utils.h"
-#include "nvToolsExt.h"
+#include "nvtx3/nvToolsExt.h"
 #include <iostream>
 
 Timing::Timing(const std::string &name)

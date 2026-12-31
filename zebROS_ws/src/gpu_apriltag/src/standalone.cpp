@@ -1,11 +1,11 @@
 #include <iostream>
 #include "deeptag_ros/marker_dict.h"
-#include <opencv2/aruco/dictionary.hpp>
+#include "deeptag_ros/opencv_aruco.h"
 
 extern const std::vector<std::array<int, 64>> bits;
 int main(int argc, char** argv)
 {
-    ArucoMarkerDict<6> dict(cv::aruco::PREDEFINED_DICTIONARY_NAME::DICT_APRILTAG_36h11);
+    ArucoMarkerDict<6> dict(cv::aruco::DICT_APRILTAG_36h11);
     int mainIndex;
     int decimalId;
     uint64 binaryId;

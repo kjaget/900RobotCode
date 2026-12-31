@@ -42,7 +42,6 @@ set(CUDA_TOOLKIT_ROOT_DIR /usr/local/cuda)
 find_package(TensorRT REQUIRED)
 find_package(CUDA REQUIRED)
 find_package(OpenCV REQUIRED)
-find_library(LIBNVTOOLSEXT nvToolsExt PATHS ${CMAKE_CUDA_IMPLICIT_LINK_DIRECTORIES})
 # find_package(glog REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(glog REQUIRED libglog)
@@ -217,7 +216,7 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
   ${OpenCV_LIBS}
   ${CUDA_LIBRARIES} 
   ${TensorRT_LIBRARIES}
-  ${LIBNVTOOLSEXT}
+  ${CMAKE_DL_LIBS}
   ${glog_LIBRARIES}
   # absl::flags_internal
   /usr/local/lib/libabsl_flags_internal.a

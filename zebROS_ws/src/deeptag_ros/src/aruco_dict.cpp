@@ -22,10 +22,15 @@ static uint64_t rotate90(const uint64_t bits, const int gridSize)
     return ret;
 }
 
-ArucoDict::ArucoDict(const cv::aruco::PREDEFINED_DICTIONARY_NAME dictType)
+// getPredefinedDictionary returns a pointer before OpenCV 4.7 and the dictionary itself after
+[[maybe_unused]] static const cv::aruco::Dictionary &getDictionary(const cv::Ptr<cv::aruco::Dictionary> &dict) { return *dict; }
+[[maybe_unused]] static const cv::aruco::Dictionary &getDictionary(const cv::aruco::Dictionary &dict) { return dict; }
+
+ArucoDict::ArucoDict(const ArucoDictionaryName dictType)
 {
-    const auto dict = cv::aruco::getPredefinedDictionary(dictType);
-    m_gridSize = dict->markerSize;
+    const auto predefinedDictionary = cv::aruco::getPredefinedDictionary(dictType);
+    const auto &dict = getDictionary(predefinedDictionary);
+    m_gridSize = dict.markerSize;
     /**
      * bytesList contains the marker codewords where
      * - bytesList.rows is the dictionary size
@@ -34,15 +39,15 @@ ArucoDict::ArucoDict(const cv::aruco::PREDEFINED_DICTIONARY_NAME dictType)
      *
      * `bytesList.ptr(i)[k*nbytes + j]` is then the j-th byte of i-th marker, in its k-th rotation.
      */
-    //std::cout << dict->bytesList << std::endl;
+    //std::cout << dict.bytesList << std::endl;
     const int tagBytes = ceil(m_gridSize * m_gridSize / 8.);
-    for (int tagIdx = 0; tagIdx < dict->bytesList.rows; tagIdx++)
+    for (int tagIdx = 0; tagIdx < dict.bytesList.rows; tagIdx++)
     {
         uint64_t tagBits{0};
         int bitCount = 0;
         for (int byte = 0; byte < tagBytes; byte++)
         {
-            auto thisByte = dict->bytesList.at<uint8_t>(tagIdx, byte);
+            auto thisByte = dict.bytesList.at<uint8_t>(tagIdx, byte);
             //printf ("tagIdx = %d, byte = %d, tagBytes = %d, thisByte = %x\n", tagIdx, byte, tagBytes, thisByte);
             // Last byte is right justified, so in cases where the grid size squared
             // isn't a multiple of 8, need to start in the middle of the last byte

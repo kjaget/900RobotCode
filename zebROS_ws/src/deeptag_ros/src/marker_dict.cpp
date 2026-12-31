@@ -18,7 +18,7 @@ static std::array<size_t, (GRID_SIZE + 2) * (GRID_SIZE + 2)> constexpr makeIdxLi
 }
 
 template <size_t GRID_SIZE, class UNIT_TAG_TEMPLATE, class CODEBOOK>
-MarkerDict<GRID_SIZE, UNIT_TAG_TEMPLATE, CODEBOOK>::MarkerDict(const cv::aruco::PREDEFINED_DICTIONARY_NAME dictionaryName)
+MarkerDict<GRID_SIZE, UNIT_TAG_TEMPLATE, CODEBOOK>::MarkerDict(const ArucoDictionaryName dictionaryName)
     : m_codebook{dictionaryName}
 {
     constexpr auto idxListAll = makeIdxListAll<GRID_SIZE>();

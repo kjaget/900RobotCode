@@ -69,7 +69,7 @@ int main(int argc, char **argv)
     const auto distCoeffs = (cv::Mat_<double>(1, 8) << 0, 0, 0, 0, 0, 0, 0, 0);
     Timings timings{};
     timings.setEnabled(true);
-    ArucoMarkerDict<MARKER_GRID_SIZE> arucoMarkerDict{cv::aruco::PREDEFINED_DICTIONARY_NAME::DICT_APRILTAG_36h11};
+    ArucoMarkerDict<MARKER_GRID_SIZE> arucoMarkerDict{cv::aruco::DICT_APRILTAG_36h11};
     ArucoSTagDecoder<MARKER_GRID_SIZE> sTagDecoder{arucoMarkerDict, cameraMatrix, distCoeffs, timings};
 
     sTagDecoder.initEngine("/home/ubuntu/900RobotCode/zebROS_ws/src/deeptag_ros/models", "apriltag_decoder_mono.onnx", Precision::FP16);

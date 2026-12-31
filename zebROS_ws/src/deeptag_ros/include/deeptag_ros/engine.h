@@ -1,6 +1,7 @@
 #ifndef ENGINE_H_INC__
 #define ENGINE_H_INC__
 
+#include <array>
 #include <cstddef>                 // for size_t
 #include <cstdint>                 // for int32_t, uint32_t
 #include <fstream>                 // for ifstream
@@ -11,7 +12,7 @@
 
 #include <opencv2/core/mat.hpp>    // for Mat
 
-#include "NvInfer.h"               // for IInt8EntropyCalibrator2
+#include "NvInfer.h"               // for IInt8EntropyCalibrator2, NV_TENSORRT_MAJOR
 #include "NvInferRuntime.h"        // for ICudaEngine, IExecutionContext
 #include "NvInferRuntimeCommon.h"  // for Dims, ILogger
 #include "driver_types.h"          // for cudaStream_t, CUstream_st, CUgraph...
@@ -30,6 +31,9 @@ namespace Util {
 }
 
 // Precision used for GPU inference
+// TensorRT 10 converts the FP32 model to this precision while building the engine.
+// TensorRT 11 can't, it always uses the precision in the ONNX file. There, FP16 and INT8 load
+// <model>_fp16.onnx and <model>_int8.onnx instead of <model>.onnx. See models/make_fp16_onnx.py
 enum class Precision {
     // Full precision floating point value
     FP32,
@@ -37,7 +41,7 @@ enum class Precision {
     FP16,
     // Int8 quantization.
     // Has reduced dynamic range, may result in slight loss in accuracy.
-    // If INT8 is selected, must provide path to calibration dataset directory.
+    // If INT8 is selected, must provide path to calibration dataset directory (TensorRT 10 only).
     INT8,
 };
 
@@ -54,10 +58,14 @@ struct Options {
     int32_t optBatchSize = 1;
     // Maximum allowable batch size
     int32_t maxBatchSize = 16;
+    // Smallest, best and largest input width, for models which accept any width. The defaults
+    // cover images from square to 2:1 for the detector network, which is 640 high
+    std::array<int32_t, 3> inputWidths{640, 1088, 1280};
     // GPU device index
     int deviceIndex = 0;
 };
 
+#if NV_TENSORRT_MAJOR < 11
 // Class used for int8 calibration
 class Int8EntropyCalibrator2 : public nvinfer1::IInt8EntropyCalibrator2 {
 public:
@@ -89,6 +97,10 @@ private:
     const bool m_readCache;
     std::vector<char> m_calibCache;
 };
+#else
+// TensorRT 11 has no calibration, INT8 models have to be quantized before they get here
+class Int8EntropyCalibrator2 {};
+#endif
 
 // Class to extend TensorRT logger
 class Logger : public nvinfer1::ILogger {

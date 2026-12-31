@@ -7,6 +7,7 @@
 #include "deeptag_ros/engine.h"
 #include "deeptag_ros/homography.h"
 
+#if NV_TENSORRT_MAJOR < 11
 class DecoderEngineCalibrator : public Int8EntropyCalibrator2
 {
 public:
@@ -27,6 +28,9 @@ public:
 private:
     void blobFromGpuImages(const std::vector<GpuImageView>& batchInput) override;
 };
+#else
+class DecoderEngineCalibrator : public Int8EntropyCalibrator2 {};
+#endif
 
 class DecoderEngine : public Engine<DecoderEngineCalibrator>
 {
