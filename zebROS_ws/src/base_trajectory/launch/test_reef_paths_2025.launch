@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<!--
+	Plan paths from the coral stations to every side of the reef, check them and
+	draw them. The results are written to the current directory.
+	Add direct:=true to see what happens without waypoints around the reef.
+-->
+<launch>
+	<arg name="direct"              default="false" />
+	<!-- The robot's config only allows 0.05 m, which isn't enough to follow a curve around the reef -->
+	<arg name="path_distance_limit" default="0.5" />
+	<arg name="clearance"           default="1.5" />
+	<arg name="view_time"           default="0.5" />
+	<arg name="approach_speed"      default="0" />
+	<arg name="output"              default="$(env PWD)/reef_paths_2025.json" />
+	<arg name="direct_option"       value="--direct" if="$(arg direct)" />
+	<arg name="direct_option"       value=""         unless="$(arg direct)" />
+
+	<!-- Use a separate namespace to keep away from the params and topics of a running robot -->
+	<group ns="reef_paths_2025">
+		<rosparam file="$(find base_trajectory)/config/2025_robot_base_trajectory.yaml" command="load" />
+		<param name="path_distance_limit" value="$(arg path_distance_limit)" />
+
+		<node name="base_trajectory_node" pkg="base_trajectory" type="base_trajectory_node" />
+		<node name="reef_paths_2025" pkg="base_trajectory" type="reef_paths_2025.py" output="screen" required="true"
+			args="--plot --output $(arg output) --clearance $(arg clearance) --view-time $(arg view_time) --approach-speed $(arg approach_speed) $(arg direct_option)" />
+	</group>
+</launch>

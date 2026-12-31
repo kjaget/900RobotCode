@@ -1,6 +1,6 @@
 # base_trajectory follow-ups
 
-Problems found while fixing the planner in December 2026 which are not fixed yet.
+Problems found while fixing and testing the planner in December 2026 which are not fixed yet.
 "Measured" means it was reproduced by running the code. "Read" means it was only
 found by reading it.
 
@@ -49,6 +49,40 @@ found by reading it.
     fail with an unhelpful message, if the path starts or ends inside the zone. Either treat 0 as not set
     or say what is wrong. (Read)
 14. **`path_dist_between_arc_lengths` defaults to 0.30 m**, much coarser than any robot's config. (Read)
+
+## Coral station to reef paths
+
+From `roslaunch base_trajectory test_reef_paths_2025.launch`, which plans all 24 paths from the 2025
+coral stations to the sides of the reef. All of these were measured.
+
+| Request | `path_distance_limit` | Paths passing every check |
+|---|---|---|
+| Start and end only | 0.05 m (2025 config) | 0 of 24, 8 of them drive into the reef |
+| Waypoints around the reef | 0.05 m | 8 of 24, the rest are 2 to 4 cm too close to the reef |
+| Waypoints around the reef | 0.5 m | 24 of 24 |
+
+21. **`behaviors/src/2025_align_to_reef_tagslam_base_traj.py` sends only a start and an end.** From a coral
+    station to the far side of the reef, that goes straight through the reef. Add waypoints the way
+    `waypoints_around_reef()` in `test/reef_paths_2025.py` does. The same file has x = 4.047 for tag 17,
+    the field drawing and tagslam have 4.074. Tags 20 and 22 are 4.908 instead of 4.905.
+    `2025_auto_rotating.py` has the same numbers.
+22. **`path_distance_limit: 0.05` in the 2025 config is too tight for waypoints.** Paths turn into straight
+    lines with a corner at each waypoint. The robot slows down for each one, which takes up to 0.29 s longer
+    than a limit of 0.5 m. It also leaves no room to turn to the requested direction at the end: with
+    only a start and an end, no path gets to the requested 0.5 m/s.
+23. **A constraint zone can't raise a limit**, only lower it. So a request can't ask for more room to
+    curve in one part of the field. The only way is changing `path_distance_limit` for every path.
+24. **Obstacle cost can't get a path with only 2 points around anything.** There's no waypoint for the
+    optimizer to move. Adding one in the middle which can move 3 m, with obstacle cost on and a 2 m path limit, got
+    all 12 blue paths past the reef with 0.05 m or more to spare. The planner could add that by itself.
+25. **`path_offset_limit` doesn't know about the reef.** Letting waypoints move 0.3 m brings the robot
+    as close as 1.20 m rather than 1.5 m, and obstacle cost with 1.1 m inflation doesn't prevent it.
+26. **The optimizer and the final path use different sample spacing** (0.035 and 0.01 m in the 2025 config). In a
+    tight turn they don't agree on the speed limit, so the optimizer thinks the path is faster than it is. For
+    station 12 to face 18 with only a start and an end, the last point is limited to 0.35 m/s while optimizing
+    and 0.22 m/s in the final path.
+27. **`max_cent_acc: 4.0` is less than half of `max_linear_acc: 9.0`.** Raising it to 9 makes these paths up to
+    0.25 s faster. Check what the wheels can hold on carpet before changing it.
 
 ## GPU obstacle code
 
