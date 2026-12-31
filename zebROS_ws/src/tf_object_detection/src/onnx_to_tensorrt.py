@@ -127,7 +127,7 @@ def onnx_to_tensorrt(onnx_model,
     
     pycuda.autoinit._finish_up() # this sucks but since the pycuda context needs to go and the program isn't over yet I think its needed
     import atexit
-    atexit.unregister(pycuda.autoinit._finish_up()) # literally does not matter but prevents an error on cleanup and is probably "correct" to do
+    atexit.unregister(pycuda.autoinit._finish_up) # literally does not matter but prevents an error on cleanup and is probably "correct" to do
 
 
 def parse_args() -> argparse.Namespace:
