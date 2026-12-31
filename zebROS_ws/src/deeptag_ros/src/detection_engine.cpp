@@ -2,7 +2,6 @@
 #include <algorithm>           // for min
 #include "deeptag_ros/cuda_image_tile.h"
 #include "deeptag_ros/cuda_ssd_preprocess.h" // for cudaSSDPreprocessRGB
-#include "deeptag_ros/gpu_image_wrapper.h"   // for GpuImageWrapper
 #include "deeptag_ros/image_format.h"        // for imageFormat
 #include "vector_types.h"                    // for float2
 #include "deeptag_ros/cuda_utils.h"
@@ -61,14 +60,14 @@ DetectionEngineCalibrator::DetectionEngineCalibrator(int32_t batchSize, int32_t 
 {
 }
 
-void DetectionEngineCalibrator::blobFromGpuImageWrappers(const std::vector<GpuImageWrapper> &batchInput)
+void DetectionEngineCalibrator::blobFromGpuImages(const std::vector<GpuImageView> &batchInput)
 {
     // Input is a vector of bgr images, in [H][W][C] format
     // Output should be a flat buffer in [Batch][C][H][W] format
     //   Channel order stays the same, see below
     //   Pixel values changed from 0..255 to 0.0 .. 1.0
-    const ushort2 batchInputSize{static_cast<ushort>(batchInput[0].cols()), 
-                                 static_cast<ushort>(batchInput[0].rows())};
+    const ushort2 batchInputSize{static_cast<ushort>(batchInput[0].cols), 
+                                 static_cast<ushort>(batchInput[0].rows)};
     const size_t imgSize = m_inputH * m_inputW * 3;
     for (size_t i = 0; i < batchInput.size(); i++)
     {
@@ -78,7 +77,7 @@ void DetectionEngineCalibrator::blobFromGpuImageWrappers(const std::vector<GpuIm
         // being swapped. This matches the python implementation
         // which might be a bug, but since we're using their
         // trained model we're stuck with their channel input order
-        cudaSafeCall(cudaSSDPreprocessRGB(batchInput[i].getDataPtr(),
+        cudaSafeCall(cudaSSDPreprocessRGB(batchInput[i].data,
                                           imageFormat::IMAGE_RGB8,
                                           batchInputSize,
                                           static_cast<float *>(m_deviceInput) + i * imgSize,
@@ -161,7 +160,7 @@ DetectionEngine<NUM_TILES, USE_SCALED_IMAGE>::~DetectionEngine()
 }
 
 template <size_t NUM_TILES, bool USE_SCALED_IMAGE>
-void DetectionEngine<NUM_TILES, USE_SCALED_IMAGE>::blobFromGpuImageWrappers(const std::vector<GpuImageWrapper> &batchInput, size_t inputIdx)
+void DetectionEngine<NUM_TILES, USE_SCALED_IMAGE>::blobFromGpuImages(const std::vector<GpuImageView> &batchInput, size_t inputIdx)
 {
     const auto inputDim = inputDimsFromInputImage(batchInput[0], m_inputDims[inputIdx]);
     const ushort2 inputSize{static_cast<unsigned short>(inputDim.d[3]), static_cast<unsigned short>(inputDim.d[2])};
@@ -169,11 +168,11 @@ void DetectionEngine<NUM_TILES, USE_SCALED_IMAGE>::blobFromGpuImageWrappers(cons
 }
 
 template <size_t NUM_TILES, bool USE_SCALED_IMAGE>
-nvinfer1::Dims DetectionEngine<NUM_TILES, USE_SCALED_IMAGE>::inputDimsFromInputImage(const GpuImageWrapper &gpuImg, const nvinfer1::Dims &modelInputDims)
+nvinfer1::Dims DetectionEngine<NUM_TILES, USE_SCALED_IMAGE>::inputDimsFromInputImage(const GpuImageView &gpuImg, const nvinfer1::Dims &modelInputDims)
 {
     constexpr int stride = 64;
-    auto imageH = static_cast<double>(gpuImg.rows());
-    auto imageW = static_cast<double>(gpuImg.cols());
+    auto imageH = static_cast<double>(gpuImg.rows);
+    auto imageW = static_cast<double>(gpuImg.cols);
     // std::cout << "imageH = " << imageH << " imageW = " << imageW << std::endl;
     // std::cout << "modelInputDims = "<< modelInputDims.d[0] << " " << modelInputDims.d[1] << " " << modelInputDims.d[2] << " " << modelInputDims.d[3] << std::endl;
 
@@ -209,14 +208,14 @@ void DetectionEngine<NUM_TILES, USE_SCALED_IMAGE>::getTileOffsets(std::array<ush
 // The batch inputs should be sampled from the starting coords 
 // laid out in the inputTile vector.
 template <size_t NUM_TILES, bool USE_SCALED_IMAGE>
-void DetectionEngine<NUM_TILES, USE_SCALED_IMAGE>::blobFromGpuMats(const std::vector<GpuImageWrapper> &batchInput,
+void DetectionEngine<NUM_TILES, USE_SCALED_IMAGE>::blobFromGpuMats(const std::vector<GpuImageView> &batchInput,
                                                                    const ushort2 &outputSize,
                                                                    void *destBuffer,
                                                                    cudaStream_t cudaStream)
 {
     const size_t imgSize = static_cast<size_t>(outputSize.x) * outputSize.y * 3;
-    const ushort2 batchInputSize{static_cast<ushort>(batchInput[0].cols()), 
-                                 static_cast<ushort>(batchInput[0].rows())};
+    const ushort2 batchInputSize{static_cast<ushort>(batchInput[0].cols), 
+                                 static_cast<ushort>(batchInput[0].rows)};
 
     if constexpr (NUM_TILES > 0)
     {
@@ -256,7 +255,7 @@ void DetectionEngine<NUM_TILES, USE_SCALED_IMAGE>::blobFromGpuMats(const std::ve
         // before proceeding.
         for (size_t tile = 0; tile < NUM_TILES; tile++)
         {
-            cudaSafeCall(cudaImageTileRGB(batchInput[0].getDataPtr(),
+            cudaSafeCall(cudaImageTileRGB(batchInput[0].data,
                                           imageFormat::IMAGE_RGB8,
                                           batchInputSize,
                                           static_cast<float *>(destBuffer) + tile * imgSize,
@@ -276,7 +275,7 @@ void DetectionEngine<NUM_TILES, USE_SCALED_IMAGE>::blobFromGpuMats(const std::ve
         // which might be a bug, but since we're using their
         // trained model we're stuck with their channel input order
         // Run this in the main detection stream
-        cudaSafeCall(cudaSSDPreprocessRGB(batchInput[0].getDataPtr(),
+        cudaSafeCall(cudaSSDPreprocessRGB(batchInput[0].data,
                                           imageFormat::IMAGE_RGB8,
                                           batchInputSize,
                                           static_cast<float *>(destBuffer) + NUM_TILES * imgSize,

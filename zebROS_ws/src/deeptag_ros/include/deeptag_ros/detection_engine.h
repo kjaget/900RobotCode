@@ -21,7 +21,7 @@ public:
     ~DetectionEngineCalibrator() override = default;
 
 private:
-    void blobFromGpuImageWrappers(const std::vector<GpuImageWrapper>& batchInput) override;
+    void blobFromGpuImages(const std::vector<GpuImageView>& batchInput) override;
 };
 
 template <size_t NUM_TILES, bool USE_SCALED_IMAGE>
@@ -41,9 +41,9 @@ public:
     void getTileOffsets(std::array<ushort2, NUM_TILES> &offsets) const;
 
 private:
-    nvinfer1::Dims inputDimsFromInputImage(const GpuImageWrapper& batchInput, const nvinfer1::Dims &modelInputDims) override;
-    void blobFromGpuImageWrappers(const std::vector<GpuImageWrapper>& batchInput, size_t bufferIdx) override;
-    void blobFromGpuMats(const std::vector<GpuImageWrapper> &batchInput,
+    nvinfer1::Dims inputDimsFromInputImage(const GpuImageView& batchInput, const nvinfer1::Dims &modelInputDims) override;
+    void blobFromGpuImages(const std::vector<GpuImageView>& batchInput, size_t bufferIdx) override;
+    void blobFromGpuMats(const std::vector<GpuImageView> &batchInput,
                          const ushort2 &outputSize,
                          void *destBuffer,
                          cudaStream_t cudaStream);

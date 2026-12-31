@@ -9,6 +9,8 @@
 #include <vector>                            // for vector
 #include "deeptag_ros/confidence_filter.h"   // for Stage1Predicate, Confide...
 #include "driver_types.h"                    // for CUevent_st, cudaEvent_t
+#include "deeptag_ros/gpu_image_view.h"      // for GpuImageView
+#include "deeptag_ros/gpu_image_wrapper.h"   // for GpuImageWrapper
 #include "deeptag_ros/grid_prior.h"          // for GridPrior
 #include "deeptag_ros/softmax.h"             // for Softmax
 #include "deeptag_ros/span.hpp"              // for span
@@ -17,7 +19,6 @@
 #include "deeptag_ros/tag_detect_info.h"     // for TagDetectInfo
 #include "vector_types.h"                    // for ushort2
 template <size_t NUM_TILES, bool USE_SCALED_IMAGE> class DetectionEngine;
-class GpuImageWrapper;
 class SSDTagKeypoint;  // lines 16-16
 class Stage1SSDGroup;  // lines 18-18
 class Timings;  // lines 20-20
@@ -43,7 +44,7 @@ public:
     void initEngine(const std::string &modelPath, const std::string &onnxModelFilename);
     std::vector<TagDetectInfo> detectTags(const cv::Mat &cpuImg);
 
-    const std::vector<std::vector<GpuImageWrapper>> &getDetectInputs(void) const;
+    const std::vector<std::vector<GpuImageView>> &getDetectInputs(void) const;
 
     cudaStream_t getCudaStream(void);
 
@@ -74,7 +75,8 @@ private:
     static constexpr size_t NUM_SCALED_IMAGES{USE_SCALED_IMAGE ? 1 : 0};
     Timings &m_timing;
     std::unique_ptr<DetectionEngine<NUM_TILES, USE_SCALED_IMAGE>> m_detectEngine;
-    std::vector<std::vector<GpuImageWrapper>> m_detectInputs;
+    GpuImageWrapper m_inputImage;
+    std::vector<std::vector<GpuImageView>> m_detectInputs; // view of m_inputImage
     GridPrior<NUM_TILES, USE_SCALED_IMAGE, true> m_gridPrior;
     Softmax<NUM_TILES + NUM_SCALED_IMAGES> m_gridSoftmax;
     ConfidenceFilter<Stage1Grid<NUM_TILES + NUM_SCALED_IMAGES>, const tcb::span<const GridPriorValue> &, Stage1Predicate> m_cornerConfidenceFilter;

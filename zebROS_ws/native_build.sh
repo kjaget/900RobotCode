@@ -66,7 +66,6 @@ catkin config --skiplist \
 	controllers_2023 \
 	controllers_2023_msgs \
 	cuda_apriltag_ros \
-	deeptag_ros \
 	diff_drive_controller \
 	effort_controllers \
 	force_torque_sensor_controller \

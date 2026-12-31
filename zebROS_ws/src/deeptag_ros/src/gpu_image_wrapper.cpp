@@ -126,6 +126,11 @@ void * GpuImageWrapper::getDataPtr(void) const
     return m_dataPtr;
 }
 
+GpuImageView GpuImageWrapper::getView(void) const
+{
+    return GpuImageView{m_dataPtr, m_rows, m_cols, channels()};
+}
+
 void GpuImageWrapper::reallocateToMatch(const cv::Mat &cpuImg, cudaStream_t stream)
 {
     const auto cpuImgBytesPerPixel = cvTypeBytesPerPixel(cpuImg.type());

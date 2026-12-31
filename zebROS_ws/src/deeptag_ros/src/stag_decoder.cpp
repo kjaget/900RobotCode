@@ -9,7 +9,6 @@
 #include "deeptag_ros/cuda_event_timing.h"        // for Timings
 #include "deeptag_ros/cuda_utils.h"               // for cudaSafeCall
 #include "deeptag_ros/engine.h"                   // for Options, doesFileExist, Precision
-#include "deeptag_ros/gpu_image_wrapper.h"
 #include "deeptag_ros/points_and_ids.h"           // for PointsAndIDs
 #include "deeptag_ros/stage2_keypoint_group.h"    // for Stage2KeypointGroup
 #include "deeptag_ros/unit_tag_template.h"        // for UnitTagTemplateArucotag
@@ -79,7 +78,7 @@ STagDecoderGPUWorker::STagDecoderGPUWorker(const std::string &modelPath,
 void STagDecoderGPUWorker::runInference(std::vector<std::vector<Stage2KeypointGroup>> &stage2KeypointGroups,
                                         std::vector<std::array<float2, 4>> &stage2Corners,
                                         std::vector<cv::Mat> &Hs,
-                                        const std::vector<std::vector<GpuImageWrapper>> &detectInputs,
+                                        const std::vector<std::vector<GpuImageView>> &detectInputs,
                                         const std::vector<std::array<cv::Point2d, 4>> &rois)
 {
     // Run a batch of results in one inference pass
@@ -230,7 +229,7 @@ template <class MARKER_DICT, size_t GRID_SIZE>
 void STagDecoder<MARKER_DICT, GRID_SIZE>::runInference(std::vector<std::vector<Stage2KeypointGroup>> &stage2KeypointGroups,
                                                        std::vector<std::array<float2, 4>> &stage2Corners,
                                                        std::vector<cv::Mat> &Hs,
-                                                       const std::vector<std::vector<GpuImageWrapper>> &detectInputs,
+                                                       const std::vector<std::vector<GpuImageView>> &detectInputs,
                                                        const std::vector<std::array<cv::Point2d, 4>> &rois)
 {
     m_gpuWorkers[rois.size() - 1]->runInference(stage2KeypointGroups, stage2Corners, Hs, detectInputs, rois);
@@ -374,7 +373,7 @@ void STagDecoder<MARKER_DICT, GRID_SIZE>::cpuPostProcess(DecodedTag<GRID_SIZE> &
 // image is expected to be in GPU memory, with the number of channels the model needs.
 // roi is a vector of 4 points defining the corners of the tag in the image
 template <class MARKER_DICT, size_t GRID_SIZE>
-std::vector<std::array<DecodedTag<GRID_SIZE>, 2>> STagDecoder<MARKER_DICT, GRID_SIZE>::decodeTags(const std::vector<std::vector<GpuImageWrapper>> &detectInputs,
+std::vector<std::array<DecodedTag<GRID_SIZE>, 2>> STagDecoder<MARKER_DICT, GRID_SIZE>::decodeTags(const std::vector<std::vector<GpuImageView>> &detectInputs,
                                                                                                   const std::vector<std::array<cv::Point2d, 4>> &rois,
                                                                                                   const std::set<int> &validTags)
 {

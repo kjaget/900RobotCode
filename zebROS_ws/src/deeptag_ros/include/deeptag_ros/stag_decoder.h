@@ -16,13 +16,13 @@
 #include "deeptag_ros/decoded_tag.h"            // for DecodedTag
 #include "deeptag_ros/decoder_engine.h"         // for DecoderEngine
 #include "deeptag_ros/decoder_keypoints.h"      // for DecoderKeypoints
+#include "deeptag_ros/gpu_image_view.h"         // for GpuImageView
 #include "deeptag_ros/grid_prior.h"             // for GridPrior
 #include "deeptag_ros/marker_dict.h"
 #include "deeptag_ros/stage2_corners.h"         // for Stage2Corners
 #include "deeptag_ros/stage2_keypoint_group_trust.h"  // for Stage2KeypointGroupTrust
 #include "deeptag_ros/span.hpp"                         // for span
 
-class GpuImageWrapper;
 struct GridPriorValue;
 class Stage2KeypointGroup;
 class Timings;
@@ -45,7 +45,7 @@ public:
     void runInference(std::vector<std::vector<Stage2KeypointGroup>> &stage2KeypointGroups,
                       std::vector<std::array<float2, 4>> &stage2Corners,
                       std::vector<cv::Mat> &Hs,
-                      const std::vector<std::vector<GpuImageWrapper>> &detectInputs,
+                      const std::vector<std::vector<GpuImageView>> &detectInputs,
                       const std::vector<std::array<cv::Point2d, 4>> &rois);
 
     ushort2 getModelSize(void) const;
@@ -92,7 +92,7 @@ public:
     // followed by the one after refining corners)
     // validTags - only return these tag IDs. All IDs are valid if it is empty
     std::vector<std::array<DecodedTag<GRID_SIZE>, 2>> decodeTags(
-        const std::vector<std::vector<GpuImageWrapper>> &detectInputs,
+        const std::vector<std::vector<GpuImageView>> &detectInputs,
         const std::vector<std::array<cv::Point2d, 4>> &rois,
         const std::set<int> &validTags);
 
@@ -109,7 +109,7 @@ private:
     void runInference(std::vector<std::vector<Stage2KeypointGroup>> &stage2KeypointGroups,
                       std::vector<std::array<float2, 4>> &stage2Corners,
                       std::vector<cv::Mat> &Hs,
-                      const std::vector<std::vector<GpuImageWrapper>> &detectInputs,
+                      const std::vector<std::vector<GpuImageView>> &detectInputs,
                       const std::vector<std::array<cv::Point2d, 4>> &rois);
 
     void cpuPostProcess(DecodedTag<GRID_SIZE> &result, 

@@ -12,6 +12,8 @@
 #ifndef CUCOMPACTOR_H_
 #define CUCOMPACTOR_H_
 
+// TODO : redo this using cub
+
 #include "deeptag_ros/cuda_utils.h"
 //#include "cub/version.cuh"
 //#include "cub/device/device_scan.cuh"

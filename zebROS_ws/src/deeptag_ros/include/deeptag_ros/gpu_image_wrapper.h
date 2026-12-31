@@ -3,6 +3,7 @@
 #include <cstddef>
 #include "driver_types.h"  // for cudaStream_t
 
+#include "deeptag_ros/gpu_image_view.h"
 #include "deeptag_ros/image_format.h"
 namespace cv
 {
@@ -31,6 +32,7 @@ public:
     size_t imageSizeInBytes(void) const;
 
     void *getDataPtr(void) const;
+    GpuImageView getView(void) const;
 private:
 
     void reallocateToMatch(const cv::Mat &cpuImg, cudaStream_t);

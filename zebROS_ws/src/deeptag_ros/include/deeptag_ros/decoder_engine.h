@@ -25,7 +25,7 @@ public:
     DecoderEngineCalibrator &operator=(DecoderEngineCalibrator &&other) noexcept = delete;
     ~DecoderEngineCalibrator() override = default;
 private:
-    void blobFromGpuImageWrappers(const std::vector<GpuImageWrapper>& batchInput) override;
+    void blobFromGpuImages(const std::vector<GpuImageView>& batchInput) override;
 };
 
 class DecoderEngine : public Engine<DecoderEngineCalibrator>
@@ -46,8 +46,8 @@ public:
     cv::Mat getH(const size_t idx) const;
 
 private:
-    nvinfer1::Dims inputDimsFromInputImage(const GpuImageWrapper& batchInput, const nvinfer1::Dims &modelInputDims) override;
-    void blobFromGpuImageWrappers(const std::vector<GpuImageWrapper>& batchInput, size_t bufferIdx) override;
+    nvinfer1::Dims inputDimsFromInputImage(const GpuImageView& batchInput, const nvinfer1::Dims &modelInputDims) override;
+    void blobFromGpuImages(const std::vector<GpuImageView>& batchInput, size_t bufferIdx) override;
 
     std::vector<std::array<cv::Point2d, 4>> m_rois; // regions of interest of the stage 1 image to decode as tags in this batch
 

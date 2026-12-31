@@ -32,6 +32,7 @@ find_package(catkin REQUIRED COMPONENTS
 set(CMAKE_CUDA_STANDARD 17)
 set(CMAKE_CUDA_STANDARD_REQUIRED TRUE)
 set(CMAKE_CXX_STANDARD_REQUIRED TRUE)
+set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --expt-relaxed-constexpr")
 # For finding FindTensorRT.cmake
 set(CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake" ${CMAKE_MODULE_PATH})
 
@@ -130,8 +131,8 @@ find_library(LIBNVTOOLSEXT nvToolsExt PATHS ${CMAKE_CUDA_IMPLICIT_LINK_DIRECTORI
 ## CATKIN_DEPENDS: catkin_packages dependent projects also need
 ## DEPENDS: system dependencies of this project that dependent projects also need
 catkin_package(
-#  INCLUDE_DIRS include
-#  LIBRARIES deeptag_ros
+  INCLUDE_DIRS include
+  LIBRARIES deeptag
 #  CATKIN_DEPENDS apriltag_ros_msgs cv_bridge geometry_msgs image_geometry image_transport opencv roscpp sensor_msgs std_msgs
 #  DEPENDS system_lib
 )
@@ -149,7 +150,16 @@ include_directories(
   ${TensorRT_INCLUDE_DIRS}
 )
 
-add_library(deeptag STATIC
+# Same architectures as gpu_apriltag
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+  # Xavier and Orin
+  set(DEEPTAG_CUDA_ARCHITECTURES "72;87")
+else()
+  # RTX 30xx
+  set(DEEPTAG_CUDA_ARCHITECTURES "86")
+endif()
+
+add_library(deeptag SHARED
     src/aruco_dict.cpp
     src/confidence_filter.cu
     src/cuda_event_timing.cpp
@@ -195,17 +205,17 @@ add_library(deeptag STATIC
 
 # target_include_directories(deeptag PUBLIC ${OpenCV_INCLUDE_DIRS} ${CUDA_INCLUDE_DIRS} ${TensorRT_INCLUDE_DIRS})
 target_link_libraries(deeptag PUBLIC ${OpenCV_LIBS} ${CUDA_LIBRARIES} ${CMAKE_THREAD_LIBS_INIT} ${TensorRT_LIBRARIES} ${LIBNVTOOLSEXT})
-set_target_properties(deeptag PROPERTIES CUDA_ARCHITECTURES "86")
+set_target_properties(deeptag PROPERTIES CUDA_ARCHITECTURES "${DEEPTAG_CUDA_ARCHITECTURES}")
 set_property(TARGET deeptag PROPERTY CUDA_SEPARABLE_COMPILATION ON)
 
 add_executable(run_inference_benchmark src/main.cpp)
 target_link_libraries(run_inference_benchmark PUBLIC deeptag)
-set_target_properties(run_inference_benchmark PROPERTIES CUDA_ARCHITECTURES "86")
+set_target_properties(run_inference_benchmark PROPERTIES CUDA_ARCHITECTURES "${DEEPTAG_CUDA_ARCHITECTURES}")
 set_property(TARGET run_inference_benchmark PROPERTY CUDA_SEPARABLE_COMPILATION ON)
 
 add_executable(decoder_test src/decoder_test.cpp)
 target_link_libraries(decoder_test PUBLIC deeptag)
-set_target_properties(decoder_test PROPERTIES CUDA_ARCHITECTURES "86")
+set_target_properties(decoder_test PROPERTIES CUDA_ARCHITECTURES "${DEEPTAG_CUDA_ARCHITECTURES}")
 set_property(TARGET decoder_test PROPERTY CUDA_SEPARABLE_COMPILATION ON)
 # add_executable(softmax_test src/softmax_test.cpp)
 # target_link_libraries(softmax_test PUBLIC deeptag)

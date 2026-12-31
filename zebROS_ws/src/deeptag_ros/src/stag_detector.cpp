@@ -32,12 +32,7 @@ STagDetector<NUM_TILES, USE_SCALED_IMAGE>::STagDetector(Timings &timing)
     // When NUM_TILES > 1, batches are made up from extracting model-input-sized
     // RoIs from this single input image.
     constexpr size_t detectBatchSize = 1;
-    std::vector<GpuImageWrapper> input;
-    for (size_t j = 0; j < detectBatchSize; ++j)
-    {
-        input.emplace_back();
-    }
-    m_detectInputs.emplace_back(std::move(input));
+    m_detectInputs.emplace_back(detectBatchSize);
 }
 
 template<size_t NUM_TILES, bool USE_SCALED_IMAGE>
@@ -98,7 +93,9 @@ ushort2 STagDetector<NUM_TILES, USE_SCALED_IMAGE>::generateInputs(const cv::Mat 
 {
     ScopedEventTiming timing(m_timing, "gpuImage_upload", m_detectEngine->getCudaStream());
     // Upload the image GPU memory
-    m_detectInputs[0][0].upload(cpuImg, m_detectEngine->getCudaStream());
+    m_inputImage.upload(cpuImg, m_detectEngine->getCudaStream());
+    // The upload can reallocate, so take a new view every time
+    m_detectInputs[0][0] = m_inputImage.getView();
     const ushort2 imgSize{static_cast<ushort>(cpuImg.cols), static_cast<ushort>(cpuImg.rows)};
 
     return imgSize;
@@ -366,7 +363,7 @@ std::vector<TagDetectInfo> STagDetector<NUM_TILES, USE_SCALED_IMAGE>::detectTags
 }
 
 template<size_t NUM_TILES, bool USE_SCALED_IMAGE>
-const std::vector<std::vector<GpuImageWrapper>> &STagDetector<NUM_TILES, USE_SCALED_IMAGE>::getDetectInputs(void) const
+const std::vector<std::vector<GpuImageView>> &STagDetector<NUM_TILES, USE_SCALED_IMAGE>::getDetectInputs(void) const
 {
     return m_detectInputs;
 }

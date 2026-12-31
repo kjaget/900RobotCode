@@ -1,14 +1,18 @@
 #ifndef POINTS_AND_IDS_INC__
 #define POINTS_AND_IDS_INC__
+#include <array>
 #include "opencv2/core.hpp"
 
 template <size_t GRID_SIZE>
 struct PointsAndIDs
 {
-    PointsAndIDs()
+    PointsAndIDs(void)
     {
-        std::ranges::fill(m_id, -1);
-        std::ranges::fill(m_score, -1);
+        for (size_t ii = 0; ii < (GRID_SIZE * GRID_SIZE); ii++)
+        {
+            m_id[ii] = -1;
+            m_score[ii] = -1;
+        }
     }
 
     std::array<cv::Point2d, GRID_SIZE * GRID_SIZE> m_point{};

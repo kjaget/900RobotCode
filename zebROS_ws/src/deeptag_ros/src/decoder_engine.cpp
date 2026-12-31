@@ -7,7 +7,6 @@
 #include <algorithm>                       // for min
 #include <opencv2/core/mat.inl.hpp>        // for Mat::at, _InputArray::_Input...
 #include "deeptag_ros/cuda_utils.h"        // for cudaSafeCall
-#include "deeptag_ros/gpu_image_wrapper.h"
 #include "deeptag_ros/homography.h"
 #include "deeptag_ros/image_format.h"      // for imageFormat
 #include "deeptag_ros/span.hpp"           // for span
@@ -27,14 +26,11 @@ DecoderEngineCalibrator::DecoderEngineCalibrator(
                              calibDataDirPath, calibTableName, inputBlobName,
                              readCache) {}
 
-void DecoderEngineCalibrator::blobFromGpuImageWrappers(const std::vector<GpuImageWrapper> &batchInput)
+void DecoderEngineCalibrator::blobFromGpuImages(const std::vector<GpuImageView> &)
 {
     // Need a function which just flattens batchInput without any other processing
-#if 0
-    std::vector<std::vector<double2>> rois; // TODO
-    rois.emplace_back(double2{static_cast<double>(m_inputH), static_cast<double>(m_inputW)});
-    blobFromGpuMatsSSD(batchInput[0], rois, m_deviceInput, m_cudaStream);
-#endif
+    std::cerr << "Error: the decoder can't be calibrated here, it needs a .calib file next to the ONNX file" << std::endl;
+    throw std::logic_error("Decoder calibration is not implemented");
 }
 
 DecoderEngine::DecoderEngine(const Options &options)
@@ -72,7 +68,7 @@ cv::Mat DecoderEngine::getH(const size_t idx) const
 // Note, this can potentially be broken up into multiple batches (if there are more RoIs than
 // max batch size) so we'll need state to start from the correct RoI index
 // each pass
-void DecoderEngine::blobFromGpuImageWrappers(const std::vector<GpuImageWrapper> &batchInput, size_t inputIdx)
+void DecoderEngine::blobFromGpuImages(const std::vector<GpuImageView> &batchInput, size_t inputIdx)
 {
 #ifdef DEBUG
     static int callNum = 0;
@@ -119,10 +115,10 @@ void DecoderEngine::blobFromGpuImageWrappers(const std::vector<GpuImageWrapper> 
     // The kernel runs on the same stream as the network, so the network waits for it
     cudaSafeCall(decoderPreprocess(crops,
                                    thisBatchSize,
-                                   batchInput[0].getDataPtr(),
+                                   batchInput[0].data,
                                    (channels == 1) ? imageFormat::IMAGE_MONO8 : imageFormat::IMAGE_RGB8,
-                                   batchInput[0].cols(),
-                                   batchInput[0].rows(),
+                                   batchInput[0].cols,
+                                   batchInput[0].rows,
                                    static_cast<float *>(m_buffers[inputIdx]),
                                    outputHW,
                                    outputHW,
@@ -147,10 +143,10 @@ callNum++;
 #endif
 }
 
-nvinfer1::Dims DecoderEngine::inputDimsFromInputImage(const GpuImageWrapper &gpuImg, const nvinfer1::Dims &modelInputDims)
+nvinfer1::Dims DecoderEngine::inputDimsFromInputImage(const GpuImageView &gpuImg, const nvinfer1::Dims &modelInputDims)
 {
     // Decoder is fixed at B, C, 256, 256, C set by the model
-    const auto channels = static_cast<int32_t>(gpuImg.channels());
+    const auto channels = static_cast<int32_t>(gpuImg.channels);
     if (channels != modelInputDims.d[1])
     {
         throw std::runtime_error("Decoder input image has " + std::to_string(channels) +

@@ -460,7 +460,7 @@ bool Engine<CALIBRATOR>::allocateInputOutputTensors(bool &buffersResized)
 }
 
 template <class CALIBRATOR>
-bool Engine<CALIBRATOR>::runInference(const std::vector<std::vector<GpuImageWrapper>> &inputs,
+bool Engine<CALIBRATOR>::runInference(const std::vector<std::vector<GpuImageView>> &inputs,
                                       bool &buffersResized,
                                       const int32_t forceBatchSize)
 {
@@ -560,7 +560,7 @@ bool Engine<CALIBRATOR>::runInference(const std::vector<std::vector<GpuImageWrap
         // Even though TensorRT expects NCHW at IO, during optimization, it can internally use NHWC to optimize cuda kernels
         // See: https://docs.nvidia.com/deeplearning/tensorrt/developer-guide/index.html#data-layout
         // Copy over the input data and perform the preprocessing, put the result in m_buffer[i]
-        blobFromGpuImageWrappers(inputs[i], i);
+        blobFromGpuImages(inputs[i], i);
     }
     m_timings->end("Blob_from_gpu_image");
     if (batchSize != m_lastBatchSize)
@@ -764,6 +764,11 @@ Int8EntropyCalibrator2::Int8EntropyCalibrator2(int32_t batchSize, int32_t inputW
     size_t inputCount = static_cast<size_t>(3) * inputW * inputH * batchSize;
     cudaSafeCall(cudaMalloc(&m_deviceInput, inputCount * sizeof(float)));
 
+    // The images are only used to make the calibration table, so aren't needed if it is read from a file
+    if (m_readCache && doesFileExist(m_calibTableName)) {
+        return;
+    }
+
     // Read the name of all the files in the specified directory.
     if (!doesFileExist(calibDataDirPath)) {
         throw std::runtime_error("Error, directory at provided path does not exist: " + calibDataDirPath);
@@ -795,6 +800,7 @@ bool Int8EntropyCalibrator2::getBatch(void **bindings, const char **names, int32
 
     // Read the calibration images into memory for the current batch
     std::vector<GpuImageWrapper> inputImgs;
+    std::vector<GpuImageView> inputViews;
     for (int i = m_imgIdx; i < m_imgIdx + m_batchSize; i++) {
         std::cout << "Reading image " << i << ": " << m_imgPaths[i] << std::endl;
         auto cpuImg = cv::imread(m_imgPaths[i]);
@@ -807,11 +813,12 @@ bool Int8EntropyCalibrator2::getBatch(void **bindings, const char **names, int32
         gpuImg.upload(cpuImg, m_cudaStream);
 
         inputImgs.emplace_back(std::move(gpuImg));
+        inputViews.push_back(inputImgs.back().getView());
     }
 
     // Convert the batch from NHWC to NCHW
     // ALso apply normalization, scaling, and mean subtraction
-    blobFromGpuImageWrappers(inputImgs);
+    blobFromGpuImages(inputViews);
 
     m_imgIdx+= m_batchSize;
     if (std::string(names[0]) != m_inputBlobName) {

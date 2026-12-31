@@ -15,6 +15,9 @@ void printPoints(const std::string &name, const T &vec)
     {
         std::cout << "\t" << vec[i].x << " " << vec[i].y << std::endl;
     }
+#else
+    (void)name;
+    (void)vec;
 #endif
 }
 #endif

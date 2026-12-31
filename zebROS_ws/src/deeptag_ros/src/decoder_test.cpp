@@ -80,10 +80,9 @@ int main(int argc, char **argv)
     {
         throw std::runtime_error("Unable to read image at path: " + inputImage);
     }
-    std::vector<std::vector<GpuImageWrapper>> detectInputs;
-    detectInputs.emplace_back();
-    detectInputs[0].emplace_back();
-    detectInputs[0][0].upload(cpuImg, sTagDecoder.getCudaStream());
+    GpuImageWrapper gpuImg;
+    gpuImg.upload(cpuImg, sTagDecoder.getCudaStream());
+    const std::vector<std::vector<GpuImageView>> detectInputs{{gpuImg.getView()}};
     std::vector<std::array<cv::Point2d, 4>> rois;
     rois.emplace_back();
     rois[0][0] = cv::Point2d{.15 * 256, .15 * 256};

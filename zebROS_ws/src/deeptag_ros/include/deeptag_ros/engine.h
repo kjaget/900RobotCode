@@ -17,7 +17,7 @@
 #include "driver_types.h"          // for cudaStream_t, CUstream_st, CUgraph...
 
 #include "deeptag_ros/cuda_event_timing.h" // for Timings
-class GpuImageWrapper;
+#include "deeptag_ros/gpu_image_view.h"    // for GpuImageView
 
 // Utility methods
 namespace Util {
@@ -80,7 +80,7 @@ protected:
     void* m_deviceInput{nullptr};
     cudaStream_t m_cudaStream;
 private:
-    virtual void blobFromGpuImageWrappers(const std::vector<GpuImageWrapper>& batchInput) = 0;
+    virtual void blobFromGpuImages(const std::vector<GpuImageView>& batchInput) = 0;
     const int32_t m_batchSize;
     int32_t m_imgIdx{0};
     std::vector<std::string> m_imgPaths;
@@ -112,8 +112,8 @@ public:
     // Load and prepare the network for inference
     virtual bool loadNetwork();
     // Run inference.
-    // Input format [input][batch][GpuImageWrapper]
-    bool runInference(const std::vector<std::vector<GpuImageWrapper>>& inputs, bool &buffersResized, const int32_t forceBatchSize = -1);
+    // Input format [input][batch][GpuImageView]
+    bool runInference(const std::vector<std::vector<GpuImageView>>& inputs, bool &buffersResized, const int32_t forceBatchSize = -1);
 
     [[nodiscard]] const std::vector<nvinfer1::Dims>& getInputDims() const { return m_inputDims; };
     [[nodiscard]] const std::vector<nvinfer1::Dims>& getContextInputDims() const { return m_contextInputDims; };
@@ -147,8 +147,8 @@ private:
     // Given the model input size and an input, return the fully defined dimensions for the input
     // For cases where there are no dynamic dimensions, this should just return modelInputDims.
     // Otherwise, do whatever calcs are needed to fix the dynamic dimension
-    virtual nvinfer1::Dims inputDimsFromInputImage(const GpuImageWrapper& batchInput, const nvinfer1::Dims &modelInputDims) = 0;
-    virtual void blobFromGpuImageWrappers(const std::vector<GpuImageWrapper>& batchInput, size_t bufferIdx) = 0;
+    virtual nvinfer1::Dims inputDimsFromInputImage(const GpuImageView& batchInput, const nvinfer1::Dims &modelInputDims) = 0;
+    virtual void blobFromGpuImages(const std::vector<GpuImageView>& batchInput, size_t bufferIdx) = 0;
     bool allocateInputOutputTensors(bool &buffersResized);
     // Converts the engine options into a string
     std::string serializeEngineOptions(const Options& options, const std::string &modelPath, const std::string& onnxModelFilename);
