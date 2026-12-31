@@ -189,6 +189,7 @@ add_library(${PROJECT_NAME}
   ${FRC971}/frc971/orin/decoder_softmax.cu
   ${FRC971}/frc971/orin/grid_prior.cu
   ${FRC971}/frc971/orin/marker_dict.cpp
+  ${FRC971}/frc971/orin/outline_filter.cpp
   ${FRC971}/frc971/orin/stag_decoder.cpp
   ${FRC971}/frc971/orin/stage2_corners.cpp
   ${FRC971}/frc971/orin/stage2_keypoint_group.cu
