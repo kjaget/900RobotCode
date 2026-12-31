@@ -4,7 +4,7 @@ template <class T, size_t Order, size_t Joints>
 bool initSpline(Trajectory<T, Order> &trajectory, const std::vector<InitSplinePoints<T, Joints>> &points)
 {
 #if 0
-	// Code to generate test code for test_sample_trajectory
+	// Print code which recreates the points passed in, for use in a test case
 	ROS_INFO_STREAM(" ---- initTrajectory : points ---- ");
 	ROS_INFO_STREAM("std::vector<InitSplinePoints<T, " << Joints << ">> points;");
 	ROS_INFO_STREAM("InitSplinePoints<T, " << Joints << "> isp;");

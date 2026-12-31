@@ -284,7 +284,7 @@ private:
   static typename std::enable_if_t<O == 3, void>
   sampleVelocity(const SplineCoefficients& coefficients, const Scalar& time, Scalar& velocity)
   {
-	velocity = (Scalar(3.0) * coefficients[3] * time + coefficients[2]) * time + coefficients[1];
+	velocity = (Scalar(3.0) * coefficients[3] * time + Scalar(2.0) * coefficients[2]) * time + coefficients[1];
   }
 
   template <size_t O = Order>
@@ -325,7 +325,7 @@ private:
 					     12.0*start_vel*T[0] - 8.0*end_vel*T[0]) / (2.0*T[2]);
 	  coefficients[4] = (30.0*start_pos - 30.0*end_pos + 3.0*start_acc*T[1] - 2.0*end_acc*T[1] +
 					     16.0*start_vel*T[0] + 14.0*end_vel*T[0]) / (2.0*T[3]);
-	  coefficients[5] = (-12.0*start_pos + 12.0*end_pos - start_acc*T[2] + end_acc*T[1] -
+	  coefficients[5] = (-12.0*start_pos + 12.0*end_pos - start_acc*T[1] + end_acc*T[1] -
 					     6.0*start_vel*T[0] - 6.0*end_vel*T[0]) / (2.0*T[4]);
     }
   }
