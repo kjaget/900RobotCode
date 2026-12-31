@@ -13,21 +13,17 @@
 #include <opencv2/core/types.hpp>  // for Point2d
 
 #include "deeptag_ros/task_thread_pool.hpp"
-#include "deeptag_ros/confidence_filter.h"      // for ConfidenceFilter
 #include "deeptag_ros/decoded_tag.h"            // for DecodedTag
 #include "deeptag_ros/decoder_engine.h"         // for DecoderEngine
-#include "deeptag_ros/decoder_softmax.h"        // for DecoderSoftmax
+#include "deeptag_ros/decoder_keypoints.h"      // for DecoderKeypoints
 #include "deeptag_ros/grid_prior.h"             // for GridPrior
 #include "deeptag_ros/marker_dict.h"
 #include "deeptag_ros/stage2_corners.h"         // for Stage2Corners
 #include "deeptag_ros/stage2_keypoint_group_trust.h"  // for Stage2KeypointGroupTrust
-#include "deeptag_ros/stage2_keypoint_trust.h"  // for Stage2KeypointTrust
-#include "deeptag_ros/suppress_and_average_keypoints.h"  // for SuppressAndAverageKeypoints
 #include "deeptag_ros/span.hpp"                         // for span
 
 class GpuImageWrapper;
 struct GridPriorValue;
-class Stage2Keypoint;
 class Stage2KeypointGroup;
 class Timings;
 template <size_t GRID_SIZE> struct PointsAndIDs;
@@ -60,17 +56,10 @@ private:
     Timings &m_timing;
     std::unique_ptr<DecoderEngine> m_decodeEngine;
     GridPrior<0, true, true> m_stage2CornerPrior;
-    GridPrior<0, true, true> m_stage2GridPrior;
-    DecoderSoftmax m_stage2DecoderSoftmax;
-
-    std::vector<ConfidenceFilter<Stage2Keypoint, const tcb::span<const GridPriorValue> &, DecoderPredicate>> m_confidenceFilters;
-    Stage2KeypointTrust m_keypointTrust;
+    DecoderKeypoints m_keypoints;
     Stage2KeypointGroupTrust m_keypointGroupTrust;
-    SuppressAndAverageKeypoints<Stage2Keypoint, Stage2KeypointGroup> m_keypointGrouper;
  
     Stage2Corners m_corners;
-
-    //TODO : graph info for this work
 };
 
 template <class MARKER_DICT, size_t GRID_SIZE>

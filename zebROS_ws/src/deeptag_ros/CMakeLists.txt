@@ -157,6 +157,7 @@ add_library(deeptag STATIC
     src/cuda_image_tile.cu
     src/cuda_utils.cpp
     src/decoder_engine.cpp
+    src/decoder_keypoints.cu
     src/decoder_preprocess.cu
     src/decoder_softmax.cu
     src/deeptag.cpp

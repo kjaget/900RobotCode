@@ -7,6 +7,7 @@
 #include <opencv2/imgproc.hpp>        // for line, circle, putText
 #include <stdexcept>                  // for runtime_error
 #include "deeptag_ros/cuda_event_timing.h"        // for Timings
+#include "deeptag_ros/cuda_utils.h"               // for cudaSafeCall
 #include "deeptag_ros/engine.h"                   // for Options, doesFileExist, Precision
 #include "deeptag_ros/gpu_image_wrapper.h"
 #include "deeptag_ros/points_and_ids.h"           // for PointsAndIDs
@@ -40,7 +41,7 @@ STagDecoderGPUWorker::STagDecoderGPUWorker(const std::string &modelPath,
                                            const float minConfidence,
                                            Timings &timing)
     : m_timing{timing}
-    , m_confidenceFilters{static_cast<size_t>(batchSize)}
+    , m_keypoints{static_cast<size_t>(batchSize)}
     , m_corners{batchSize}
 {
     if (const std::string onnxModelPath = modelPath + "/" + onnxModelFilename;
@@ -121,103 +122,60 @@ void STagDecoderGPUWorker::runInference(std::vector<std::vector<Stage2KeypointGr
     m_stage2CornerPrior.generate(getModelSize(), 128, getModelSize(), {}, m_decodeEngine->getCudaStream());
     m_timing.end("decode_corner_priors");
 
-    // Grid priors create a 32x32 grid of anchor points for keypoint detection
-    // Each has an associated offset from the anchor point along with a class confidence
-    // (background or foreground black or white)
-    m_timing.start("decode_grid_priors", m_decodeEngine->getCudaStream());
-    m_stage2GridPrior.generate(getModelSize(), 8, getModelSize(), {}, m_decodeEngine->getCudaStream());
-    m_timing.end("decode_grid_priors");
-
     m_corners.copyAsync(m_decodeEngine->getBufferByName("corner_locations_pred", 0),
                         m_decodeEngine->getCudaStream());
 
+    // Turn the network's output into a list of keypoints for each tag, dropping
+    // those which are background or have a low confidence
+    m_timing.start("decode_keypoint_detect", m_decodeEngine->getCudaStream());
+    m_keypoints.detect(m_decodeEngine->getBufferByName("confidences_pred", 0),
+                       m_decodeEngine->getBufferByName("locations_pred", 0),
+                       rois.size(),
+                       getModelSize().x,
+                       0.05f, // centerVariance - defined when training model so not configurable
+                       m_decodeEngine->getCudaStream());
+    m_timing.end("decode_keypoint_detect");
+
+    // This is the only wait for the GPU. Everything after it runs on the CPU
+    m_timing.start("decode_wait", m_decodeEngine->getCudaStream());
+    cudaSafeCall(cudaStreamSynchronize(m_decodeEngine->getCudaStream()));
+    m_timing.end("decode_wait");
+
+    m_timing.start("m_corners_compute", m_decodeEngine->getCudaStream());
+    const auto batchSize = m_corners.getBatchSize();
+    stage2Corners.resize(stage2Corners.size() + batchSize);
+    auto stage2CornersSpan = tcb::span<std::array<float2, 4>>(&stage2Corners[stage2Corners.size() - batchSize], batchSize);
+    m_corners.compute(stage2CornersSpan,
+                      m_stage2CornerPrior.getHostOutput(),
+                      0.05f); // centerVariance - defined when training model so not configurable
+    m_timing.end("m_corners_compute");
+    // TODO : check if corners form convex quadrilateral
+
+    m_timing.start("decode_keypoint_group", m_decodeEngine->getCudaStream());
     for (size_t batchIdx = 0; batchIdx < rois.size(); batchIdx++)
     {
-        // TODO - consider a cudagraph capturing the softmax - > keypoint detect -> trust 
-        // graph. Would require a separate softmax and trust for each batch output since the buffers
-        // are different for each.
-
-        // Run softmax on the keypoint grid output, giving a confidence for
-        // each keypoint being a black or white corner. We drop any keypoints
-        // which are part of the background class.
-        m_timing.start("decode_softmax", m_decodeEngine->getCudaStream());
-        m_stage2DecoderSoftmax.compute(m_decodeEngine->getBufferByName("confidences_pred", batchIdx),
-                                       32 * 32,
-                                       m_decodeEngine->getCudaStream());
-        m_timing.end("decode_softmax");
-#ifdef DEBUG
-        std::string fname = "stage2_softmax_computed_" + std::to_string(batchIdx) + ".csv";
-        const auto softmaxOutput = m_stage2DecoderSoftmax.getOutput();
-        dump_output(fname, softmaxOutput.data(), softmaxOutput.size(), m_decodeEngine->getCudaStream());
-#endif
-        
-        // Grab keypoint coordinates by applying offsets to the grid anchor points
-        // Filter out keypoints with low confidence
-        m_timing.start("decode_keypoint_detect", m_decodeEngine->getCudaStream());
-        m_confidenceFilters[batchIdx].detect({m_stage2DecoderSoftmax.getOutput().data(),
-                                            m_decodeEngine->getBufferByName("locations_pred", batchIdx),
-                                            nullptr /* not used */},
-                                           m_stage2GridPrior.getOutput(),
-                                           0.05f,             // centerVariance - defined when training model so not configurable
-                                           0.0f,              // sizeVariance - not used for keypoints
-                                           m_decodeEngine->getCudaStream(),
-                                           buffersResized);
-        m_timing.end("decode_keypoint_detect");
-
-        m_timing.start("decode_trust", m_decodeEngine->getCudaStream());
-        const bool trustFlag = m_keypointTrust.check(m_confidenceFilters[batchIdx].getOutput(), m_decodeEngine->getCudaStream());
-        m_timing.end("decode_trust");
-
-#ifdef DEBUG
-        std::cout << " batchIdx = " << batchIdx << " trustFlag = " << (int)trustFlag << std::endl;
-#endif
-        stage2KeypointGroups.emplace_back();
         Hs.emplace_back(m_decodeEngine->getH(batchIdx));
-        if (batchIdx == 0)
+        auto &groups = stage2KeypointGroups.emplace_back();
+        if (!m_keypoints.isTrusted(batchIdx, 0.6f))
         {
-            const auto batchSize = m_corners.getBatchSize();
-            stage2Corners.resize(stage2Corners.size() + batchSize);
-            auto stage2CornersSpan = tcb::span<std::array<float2, 4>>(&stage2Corners[stage2Corners.size() - batchSize], batchSize);
-            m_timing.start("m_corners_compute", m_decodeEngine->getCudaStream());
-            m_corners.compute(stage2CornersSpan,
-                              m_stage2CornerPrior.getHostOutput(),
-                              0.05f); // centerVariance - defined when training model so not configurable
-            m_timing.end("m_corners_compute");
-            // TODO : check if corners form convex quadrilateral
+            continue;
         }
-        if (trustFlag)
-        {
-            // Group nearby keypoints by taking the average of their locations weighted by confidence
-            // TODO : sigma should be configurable
-            m_timing.start("decode_keypoint_group", m_decodeEngine->getCudaStream());
-            m_keypointGrouper.compute(m_confidenceFilters[batchIdx].getOutput(), 12, 0.0, m_decodeEngine->getCudaStream());
-            m_timing.end("decode_keypoint_group");
+        // Group nearby keypoints by taking the average of their locations weighted by confidence
+        // TODO : max distance should be configurable
+        m_keypoints.group(groups, batchIdx, 12);
 
-            // Make sure there are enough valid keypoints to do anything with
-            // And make sure there are enough white blocks to be a reasonable 
-            // approximation of a valid tag
-            // Note, still need a later check after assigning keypoints to ground truth
-            // keypoint locations to make sure there aren't too many background points
-            // associated with ground truth keypoints
-            m_timing.start("decode_keypoint_group_trust", m_decodeEngine->getCudaStream());
-            const tcb::span<const Stage2KeypointGroup> hStage2KeypointGroup = m_keypointGrouper.getOutput();
-            const bool groupTrustFlag = m_keypointGroupTrust.check(hStage2KeypointGroup, 0.6f, 0.6f);
-            m_timing.end("decode_keypoint_group_trust");
-#ifdef DEBUG
-            std::cout << " batchIdx = " << batchIdx << " groupTrustFlag = " << (int)groupTrustFlag << std::endl;
-#endif
-            if (groupTrustFlag)
-            {
-                // Grab the host outputs of each of the above operations
-                m_timing.start("decode_keypoint_group_out", m_decodeEngine->getCudaStream());
-                for (const auto &k : hStage2KeypointGroup)
-                {
-                    stage2KeypointGroups.back().emplace_back(k);
-                }
-                m_timing.end("decode_keypoint_group_out");
-            }
+        // Make sure there are enough valid keypoints to do anything with
+        // And make sure there are enough white blocks to be a reasonable 
+        // approximation of a valid tag
+        // Note, still need a later check after assigning keypoints to ground truth
+        // keypoint locations to make sure there aren't too many background points
+        // associated with ground truth keypoints
+        if (!m_keypointGroupTrust.check(groups, 0.6f, 0.6f))
+        {
+            groups.clear();
         }
     }
+    m_timing.end("decode_keypoint_group");
 }
 
 
@@ -234,10 +192,7 @@ cudaStream_t STagDecoderGPUWorker::getCudaStream(void)
 
 void STagDecoderGPUWorker::setConfidence(const float confidence)
 {
-    for (auto &cf : m_confidenceFilters)
-    {
-        cf.withConfidence(confidence);
-    }
+    m_keypoints.setConfidence(confidence);
 }
 
 template <class MARKER_DICT, size_t GRID_SIZE>

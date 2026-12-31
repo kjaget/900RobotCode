@@ -184,6 +184,7 @@ add_library(${PROJECT_NAME}
   ${FRC971}/frc971/orin/threshold.cc
   ${FRC971}/frc971/orin/engine.cpp
   ${FRC971}/frc971/orin/decoder_engine.cpp
+  ${FRC971}/frc971/orin/decoder_keypoints.cu
   ${FRC971}/frc971/orin/decoder_preprocess.cu
   ${FRC971}/frc971/orin/decoder_softmax.cu
   ${FRC971}/frc971/orin/grid_prior.cu

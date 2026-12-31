@@ -28,6 +28,7 @@ public:
 
     // __device__ void reset();
     __host__ void append(const Stage2Keypoint &Stage2Keypoint);
+    __host__ void append(const float x, const float y, const float score, const int label);
     __host__ void end(void);
 
     friend __host__ std::ostream &operator<<(std::ostream &os, const Stage2KeypointGroup &kg)
