@@ -128,9 +128,6 @@ add_executable(${PROJECT_NAME}_node
 	)
 
 #add_compile_options("$<$<COMPILE_LANGUAGE:CUDA>:-arch=sm_61>")
-add_compile_options("$<$<COMPILE_LANGUAGE:CUDA>:-gencode=arch=compute_61,code=sm_61>")
-add_compile_options("$<$<COMPILE_LANGUAGE:CUDA>:-gencode=arch=compute_62,code=sm_62>")
-add_compile_options("$<$<COMPILE_LANGUAGE:CUDA>:-gencode=arch=compute_72,code=sm_72>")
 add_compile_options("$<$<COMPILE_LANGUAGE:CUDA>:-gencode=arch=compute_86,code=sm_86>")
 add_compile_options("$<$<COMPILE_LANGUAGE:CUDA>:-gencode=arch=compute_87,code=sm_87>")
 add_compile_options("$<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-std=gnu++11>")

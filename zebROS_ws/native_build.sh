@@ -43,14 +43,6 @@ if [ $? -eq 1 ]; then
 	EXTRA_CMD_LINE="--limit-status-rate 5"
 fi
 
-# Xavier NX is id 25, we only want to build the gpu apriltag code
-# for those devices since that's all they'll run
-# Don't use --buildlist, since that doesn't auto-build the dependencies
-# of the packages listed
-cat /sys/devices/soc0/soc_id 2> /dev/null | grep -q 25 
-if [ $? -eq 0 ]; then
-	EXPLICIT_PACKAGE_LIST="cv_camera gpu_apriltag controller_node apriltag_launch"
-fi
 catkin config --skiplist \
 	ackermann_steering_controller \
 	adi_driver \
@@ -109,7 +101,7 @@ export PYTHONPATH=$PYTHONPATH:/opt/ros/noetic/lib/python3.10/site-packages
 export PYTHONPATH=$PYTHONPATH:/opt/ros/noetic/local/lib/python3.10/dist-packages
 export PYTHONPATH=$PYTHONPATH:/opt/ros/noetic/local/lib/python3.10/site-packages
 
-catkin build -DCATKIN_ENABLE_TESTING=OFF -DBUILD_WITH_OPENMP=ON -DCMAKE_CXX_STANDARD=17 -DSETUPTOOLS_DEB_LAYOUT=OFF -DCMAKE_CXX_FLAGS="-DBOOST_BIND_GLOBAL_PLACEHOLDERS -Wno-psabi -DNON_POLLING" $EXTRA_CMD_LINE $EXPLICIT_PACKAGE_LIST "$@"
+catkin build -DCATKIN_ENABLE_TESTING=OFF -DBUILD_WITH_OPENMP=ON -DCMAKE_CXX_STANDARD=17 -DSETUPTOOLS_DEB_LAYOUT=OFF -DCMAKE_CXX_FLAGS="-DBOOST_BIND_GLOBAL_PLACEHOLDERS -Wno-psabi -DNON_POLLING" $EXTRA_CMD_LINE "$@"
 
 if [ $? -ne 0 ] ; then
 	echo FAIL > .native_build.status

@@ -152,8 +152,8 @@ include_directories(
 
 # Same architectures as gpu_apriltag
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
-  # Xavier and Orin
-  set(DEEPTAG_CUDA_ARCHITECTURES "72;87")
+  # Orin
+  set(DEEPTAG_CUDA_ARCHITECTURES "87")
 else()
   # RTX 30xx
   set(DEEPTAG_CUDA_ARCHITECTURES "86")
