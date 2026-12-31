@@ -59,22 +59,22 @@ public:
 
         if (!detector_)
         {
-            frc971::apriltag::InputFormat input_format;
+            frc971_gpu_apriltag::InputFormat input_format;
             if (cv_frame->encoding == sensor_msgs::image_encodings::MONO8)
             {
-                input_format = frc971::apriltag::InputFormat::Mono8;
+                input_format = frc971_gpu_apriltag::InputFormat::Mono8;
             }
             else if (cv_frame->encoding == sensor_msgs::image_encodings::MONO16)
             {
-                input_format = frc971::apriltag::InputFormat::Mono16;
+                input_format = frc971_gpu_apriltag::InputFormat::Mono16;
             }
             else if (cv_frame->encoding == sensor_msgs::image_encodings::BGR8)
             {
-                input_format = frc971::apriltag::InputFormat::BGR8;
+                input_format = frc971_gpu_apriltag::InputFormat::BGR8;
             }
             else if (cv_frame->encoding == sensor_msgs::image_encodings::BGRA8)
             {
-                input_format = frc971::apriltag::InputFormat::BGRA8;
+                input_format = frc971_gpu_apriltag::InputFormat::BGRA8;
             }
             else
             {

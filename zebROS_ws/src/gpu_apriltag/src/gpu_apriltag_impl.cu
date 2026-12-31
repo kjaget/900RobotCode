@@ -16,9 +16,9 @@
 
 namespace frc971_gpu_apriltag
 {
-static frc971::apriltag::CameraMatrix getCameraMatrix(const sensor_msgs::CameraInfo::ConstPtr &camera_info)
+static frc::apriltag::CameraMatrix getCameraMatrix(const sensor_msgs::CameraInfo::ConstPtr &camera_info)
 {
-      return frc971::apriltag::CameraMatrix{
+      return frc::apriltag::CameraMatrix{
       .fx = camera_info->K[0],
       .cx = camera_info->K[2],
       .fy = camera_info->K[4],
@@ -26,15 +26,32 @@ static frc971::apriltag::CameraMatrix getCameraMatrix(const sensor_msgs::CameraI
   };
 }
 
-static frc971::apriltag::DistCoeffs getDistCoeffs(const sensor_msgs::CameraInfo::ConstPtr &camera_info)
+static frc::apriltag::DistCoeffs getDistCoeffs(const sensor_msgs::CameraInfo::ConstPtr &camera_info)
 {
-      return frc971::apriltag::DistCoeffs{
+      return frc::apriltag::DistCoeffs{
       .k1 = camera_info->D[0],
       .k2 = camera_info->D[1],
       .p1 = camera_info->D[2],
       .p2 = camera_info->D[3],
       .k3 = camera_info->D[4]
   };
+}
+
+static frc::vision::ImageFormat getImageFormat(const InputFormat input_format)
+{
+    switch (input_format)
+    {
+        case InputFormat::Mono8:
+            return frc::vision::ImageFormat::MONO8;
+        case InputFormat::Mono16:
+            return frc::vision::ImageFormat::MONO16;
+        case InputFormat::BGR8:
+            return frc::vision::ImageFormat::BGR8;
+        case InputFormat::BGRA8:
+            return frc::vision::ImageFormat::BGRA8;
+    }
+    ROS_FATAL_STREAM("Unknown input format " << static_cast<int>(input_format));
+    std::abort();
 }
 
 static apriltag_detector_t *makeTagDetector(apriltag_family_t *tag_family, const size_t num_threads, const int min_white_black_diff, const bool debug = false)
@@ -78,14 +95,14 @@ static void DestroyPose(apriltag_pose_t *pose)
 #endif
 
 FRC971GpuApriltagDetectorImpl::FRC971GpuApriltagDetectorImpl(const sensor_msgs::CameraInfo::ConstPtr &camera_info,
-                                                             const frc971::apriltag::InputFormat input_format,
+                                                             const InputFormat input_format,
                                                              const int min_white_black_diff)
     : tag_family_{tag36h11_create()}
     , tag_detector_{makeTagDetector(tag_family_, 2, min_white_black_diff, false)}
     , intrinsics_{cv::Mat(3, 3, CV_64F, const_cast<double *>(camera_info->K.data()))}
     , distortion_camera_matrix_{getCameraMatrix(camera_info)}
     , distortion_coefficients_{getDistCoeffs(camera_info)}
-    , gpu_detector_{camera_info->width, camera_info->height, tag_detector_, distortion_camera_matrix_, distortion_coefficients_, input_format}
+    , gpu_detector_{camera_info->width, camera_info->height, tag_detector_, distortion_camera_matrix_, distortion_coefficients_, getImageFormat(input_format)}
 {
 }
 
@@ -101,7 +118,7 @@ void FRC971GpuApriltagDetectorImpl::Detect(std::vector<GpuApriltagResult> &resul
                                            const cv::Mat &color_image,
                                            const std::set<int> &legal_tags)
 {
-    gpu_detector_.Detect(color_image.data, legal_tags);
+    gpu_detector_.Detect(color_image.data, nullptr, legal_tags);
     image_size_ = color_image.size();
 
     const zarray_t *detections = gpu_detector_.Detections();
@@ -266,7 +283,7 @@ bool FRC971GpuApriltagDetectorImpl::UndistortDetection(apriltag_detection_t *det
         double u = det->p[i][0];
         double v = det->p[i][1];
 
-        converged &= frc971::apriltag::GpuDetector::UnDistort(&u, &v, &distortion_camera_matrix_,
+        converged &= frc::apriltag::GpuDetector::UnDistort(&u, &v, &distortion_camera_matrix_,
                                                               &distortion_coefficients_);
         det->p[i][0] = u;
         det->p[i][1] = v;

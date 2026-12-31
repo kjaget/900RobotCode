@@ -28,7 +28,8 @@ find_package(catkin REQUIRED COMPONENTS
 ## System dependencies are found with CMake's conventions
 # find_package(Boost REQUIRED COMPONENTS system)
 
-set(CMAKE_CUDA_STANDARD 17)
+# aos needs C++20, which needs CUDA 12 or later
+set(CMAKE_CUDA_STANDARD 20)
 set(CMAKE_CUDA_STANDARD_REQUIRED TRUE)
 set(CMAKE_CXX_STANDARD_REQUIRED TRUE)
 set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --expt-relaxed-constexpr")
@@ -142,58 +143,66 @@ catkin_package(
 ## Build ##
 ###########
 
+# aos's build sets this to 1 for microcontrollers
+add_definitions(-DAOS_OS_NONE=0)
 # add_definitions(-DTHRUST_IGNORE_CUB_VERSION_CHECK)
-set (FRC971 ../../../971-Robot-Code)
+set (AOS ../../../aos)
 ## Specify additional locations of header files
 ## Your package locations should be listed before other locations
 include_directories(
   include
+  # Before aos, for the headers its own build would generate
+  aos_shim
   ../../../cccl/cub
   ../../../cccl/thrust
   ../../../cccl/libcudacxx/include
   ${CUDA_INCLUDE_DIRS}
   ${TensorRT_INCLUDE_DIRS}
   ${catkin_INCLUDE_DIRS}
-  ${FRC971}
-  ${FRC971}/third_party/apriltag
+  ${AOS}
+  ${AOS}/third_party/apriltag
   ${glog_INCLUDE_DIRS}
   ${absl_INCLUDE_DIRS}
   # /home/ubuntu/or-tools_x86_64_Ubuntu-22.04_cpp_v9.11.4210/include
 )
 
-set_source_files_properties(${FRC971}/frc971/orin/apriltag.cc PROPERTIES LANGUAGE CUDA)
-set_source_files_properties(${FRC971}/frc971/orin/apriltag_detect.cc PROPERTIES LANGUAGE CUDA)
-set_source_files_properties(${FRC971}/frc971/orin/cuda.cc PROPERTIES LANGUAGE CUDA)
-set_source_files_properties(${FRC971}/frc971/orin/labeling_allegretti_2019_BKE.cc PROPERTIES LANGUAGE CUDA)
-set_source_files_properties(${FRC971}/frc971/orin/line_fit_filter.cc PROPERTIES LANGUAGE CUDA)
-set_source_files_properties(${FRC971}/frc971/orin/threshold.cc PROPERTIES LANGUAGE CUDA)
+set_source_files_properties(${AOS}/frc/orin/apriltag.cc PROPERTIES LANGUAGE CUDA)
+set_source_files_properties(${AOS}/frc/orin/apriltag_detect.cc PROPERTIES LANGUAGE CUDA)
+set_source_files_properties(${AOS}/frc/orin/cuda.cc PROPERTIES LANGUAGE CUDA)
+set_source_files_properties(${AOS}/frc/orin/deeptag_reader.cc PROPERTIES LANGUAGE CUDA)
+set_source_files_properties(${AOS}/frc/orin/fatal_neon_threshold.cc PROPERTIES LANGUAGE CUDA)
+set_source_files_properties(${AOS}/frc/orin/labeling_allegretti_2019_BKE.cc PROPERTIES LANGUAGE CUDA)
+set_source_files_properties(${AOS}/frc/orin/line_fit_filter.cc PROPERTIES LANGUAGE CUDA)
+set_source_files_properties(${AOS}/frc/orin/threshold.cc PROPERTIES LANGUAGE CUDA)
 ## Declare a C++ library
 add_library(${PROJECT_NAME}
   src/gpu_apriltag.cu
   src/gpu_apriltag_impl.cu
   src/gpu_apriltag_nodelet.cpp
   src/stubs.cpp
-  ${FRC971}/frc971/orin/apriltag.cc
-  ${FRC971}/frc971/orin/apriltag_detect.cc
-  ${FRC971}/frc971/orin/cuda.cc
-  ${FRC971}/frc971/orin/labeling_allegretti_2019_BKE.cc
-  ${FRC971}/frc971/orin/line_fit_filter.cc
-  ${FRC971}/frc971/orin/threshold.cc
-  ${FRC971}/frc971/orin/outline_filter.cpp
-  ${FRC971}/third_party/apriltag/apriltag.c
-  ${FRC971}/third_party/apriltag/apriltag_pose.c
-  ${FRC971}/third_party/apriltag/apriltag_quad_thresh.c
-  ${FRC971}/third_party/apriltag/tag36h11.c
-  ${FRC971}/third_party/apriltag/common/g2d.c
-  ${FRC971}/third_party/apriltag/common/homography.c
-  ${FRC971}/third_party/apriltag/common/image_u8.c
-  ${FRC971}/third_party/apriltag/common/image_u8x3.c
-  ${FRC971}/third_party/apriltag/common/matd.c
-  ${FRC971}/third_party/apriltag/common/pnm.c
-  ${FRC971}/third_party/apriltag/common/time_util.c
-  ${FRC971}/third_party/apriltag/common/svd22.c
-  ${FRC971}/third_party/apriltag/common/workerpool.c
-  ${FRC971}/third_party/apriltag/common/zmaxheap.c
+  ${AOS}/frc/orin/apriltag.cc
+  ${AOS}/frc/orin/apriltag_detect.cc
+  ${AOS}/frc/orin/cuda.cc
+  ${AOS}/frc/orin/deeptag_reader.cc
+  ${AOS}/frc/orin/labeling_allegretti_2019_BKE.cc
+  ${AOS}/frc/orin/line_fit_filter.cc
+  ${AOS}/frc/orin/outline_filter.cc
+  ${AOS}/frc/orin/fatal_neon_threshold.cc
+  ${AOS}/frc/orin/threshold.cc
+  ${AOS}/third_party/apriltag/apriltag.c
+  ${AOS}/third_party/apriltag/apriltag_pose.c
+  ${AOS}/third_party/apriltag/apriltag_quad_thresh.c
+  ${AOS}/third_party/apriltag/tag36h11.c
+  ${AOS}/third_party/apriltag/common/g2d.c
+  ${AOS}/third_party/apriltag/common/homography.c
+  ${AOS}/third_party/apriltag/common/image_u8.c
+  ${AOS}/third_party/apriltag/common/image_u8x3.c
+  ${AOS}/third_party/apriltag/common/matd.c
+  ${AOS}/third_party/apriltag/common/pnm.c
+  ${AOS}/third_party/apriltag/common/time_util.c
+  ${AOS}/third_party/apriltag/common/svd22.c
+  ${AOS}/third_party/apriltag/common/workerpool.c
+  ${AOS}/third_party/apriltag/common/zmaxheap.c
 )
 
 ## Add cmake target dependencies of the library
@@ -217,9 +226,8 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
   /usr/local/lib/libabsl_leak_check.a
 )
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
-  # Xavier and Orin ... Xavier can probably be disabled before too long
-  # ... unless perf is good enough to use it for a camera platform?
-  set_target_properties(${PROJECT_NAME} PROPERTIES CUDA_ARCHITECTURES "72;87")
+  # Orin
+  set_target_properties(${PROJECT_NAME} PROPERTIES CUDA_ARCHITECTURES "87")
 else()
   # RTX 30xx. Use 89 for RTX40xx cards if needed
   set_target_properties(${PROJECT_NAME} PROPERTIES CUDA_ARCHITECTURES "86")
