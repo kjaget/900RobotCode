@@ -302,7 +302,6 @@ PointsAndIDs<FINE_GRID_SIZE> iterativeMatchAndWarp(const tcb::span<const Stage2K
 
     std::cout << std::endl;
 #endif
-    size_t maxMatchedNum = 0;
     size_t matchedNum = 0;
     cv::Mat HCurr;
     cv::Mat HNew;
@@ -325,11 +324,11 @@ PointsAndIDs<FINE_GRID_SIZE> iterativeMatchAndWarp(const tcb::span<const Stage2K
         // timings.end("iterativeMatchAndWarp_initial_warp");
 
         // Initialize max match dist to 1/2 distance between ground truth points
-        maxMatchDist = hypot(kptsCand[0].x - kptsCand[1].x, kptsCand[0].y - kptsCand[1].y) / 2.;
+        const double startMatchDist = hypot(kptsCand[0].x - kptsCand[1].x, kptsCand[0].y - kptsCand[1].y) / 2.;
 #ifdef DEBUG
         printPoints("cptsInCropUpdated = ", cptsInCropUpdated);
         printPoints("ktpsCand", kptsCand);
-        std::cout << "matchMaxDist = " << maxMatchDist << std::endl;
+        std::cout << "startMatchDist = " << startMatchDist << std::endl;
 #endif
 
         // Create a translation between centroid of candidate GT and detected points
@@ -356,42 +355,51 @@ PointsAndIDs<FINE_GRID_SIZE> iterativeMatchAndWarp(const tcb::span<const Stage2K
         HTranslate.at<double>(0,2) = kptsMean.x - kptsCandMean.x;
         HTranslate.at<double>(1,2) = kptsMean.y - kptsCandMean.y;
 
-        matchAndWarp<FINE_GRID_SIZE>(HNew, matchFlagsCand, matchIds, meanDist, kptsCand, stage2KeypointGroups, maxMatchDist, HTranslate, timings, timing_stream);
+        // Moving the grid to the centroid of the detected points corrects for an offset in the predicted corners.
+        // But if part of the tag is hidden, the centroid of the rest isn't at the center of the tag, and the grid ends
+        // up off by part of a square. So also try without moving it, and use whichever matches the most points.
+        for (const auto &HStart : {HTranslate, cv::Mat(cv::Mat::eye(3, 3, CV_64FC1))})
+        {
+            double startMeanDist;
+            matchAndWarp<FINE_GRID_SIZE>(HNew, matchFlagsCand, matchIds, startMeanDist, kptsCand, stage2KeypointGroups, startMatchDist, HStart, timings, timing_stream);
 
-        matchedNum = std::accumulate(matchFlagsCand.cbegin(), matchFlagsCand.cend(), static_cast<size_t>(0));
+            const auto startMatchedNum = std::accumulate(matchFlagsCand.cbegin(), matchFlagsCand.cend(), static_cast<size_t>(0));
 #ifdef DEBUG
-        std::cout << "kptsMean = " << kptsMean.x << " " << kptsMean.y << std::endl;
-        std::cout << "kptsCandMean = " << kptsCandMean.x << " " << kptsCandMean.y << std::endl;
-        std::cout << "HTranslate = " << HTranslate << std::endl;
-        std::cout << "matchAndWarp : HNew = " << HNew << std::endl;
-        std::cout << "matchFlagsCand = ";
-        for (const auto m : matchFlagsCand)
-        {
-            std::cout << int(m) << " ";
-        }
-        std::cout << std::endl;
-        std::cout << "matchIds = ";
-        for (const auto m : matchIds)
-        {
-            std::cout << int(m) << " ";
-        }
-        std::cout << std::endl;
-        std::cout << "meanDist = " << meanDist << std::endl;
-        std::cout << "matchedNum = " << matchedNum << std::endl;
+            std::cout << "kptsMean = " << kptsMean.x << " " << kptsMean.y << std::endl;
+            std::cout << "kptsCandMean = " << kptsCandMean.x << " " << kptsCandMean.y << std::endl;
+            std::cout << "HStart = " << HStart << std::endl;
+            std::cout << "matchAndWarp : HNew = " << HNew << std::endl;
+            std::cout << "matchFlagsCand = ";
+            for (const auto m : matchFlagsCand)
+            {
+                std::cout << int(m) << " ";
+            }
+            std::cout << std::endl;
+            std::cout << "matchIds = ";
+            for (const auto m : matchIds)
+            {
+                std::cout << int(m) << " ";
+            }
+            std::cout << std::endl;
+            std::cout << "startMeanDist = " << startMeanDist << std::endl;
+            std::cout << "startMatchedNum = " << startMatchedNum << std::endl;
 #endif
-        if (!HNew.empty() && (matchedNum > maxMatchedNum))
-        {
-            maxMatchDist = std::min(meanDist * 1.01, maxMatchDist);
-            HCurr = HNew * HInit;
+            if (!HNew.empty() &&
+                ((startMatchedNum > matchedNum) || ((startMatchedNum == matchedNum) && (startMeanDist < meanDist))))
+            {
+                maxMatchDist = std::min(startMeanDist * 1.01, startMatchDist);
+                HCurr = HNew * HInit;
 #ifdef DEBUG
-            std::cout << "  HCurr = " << HCurr << std::endl;
-            std::cout << "  HNew = " << HNew << std::endl;
-            std::cout << "  HInit = " << HInit << std::endl;
+                std::cout << "  HCurr = " << HCurr << std::endl;
+                std::cout << "  HNew = " << HNew << std::endl;
+                std::cout << "  HInit = " << HInit << std::endl;
 #endif
 
-            matchFlagsCandBest = matchFlagsCand;
-            matchIdsBest = matchIds;
-            maxMatchedNum = matchedNum;
+                matchFlagsCandBest = matchFlagsCand;
+                matchIdsBest = matchIds;
+                matchedNum = startMatchedNum;
+                meanDist = startMeanDist;
+            }
         }
         if (matchedNum > (orderedKptsGt.size() - 5))
         {

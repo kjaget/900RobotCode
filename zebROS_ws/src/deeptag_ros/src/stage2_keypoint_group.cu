@@ -11,10 +11,13 @@ __host__ Stage2KeypointGroup::~Stage2KeypointGroup(void) = default;
 
 __host__ void Stage2KeypointGroup::append(const Stage2Keypoint &stage2Keypoint)
 {
-    // TODO - what if the label doesn't match previously seen labels for this group?
-    m_label = stage2Keypoint.m_label;
-    // Score is max confidence of all group member's scores
-    m_score = max(m_score, stage2Keypoint.m_scoreCand);
+    // Score is max confidence of all group member's scores. Use the label from that same
+    // member, since the network sometimes finds both labels in 1 square
+    if (stage2Keypoint.m_scoreCand > m_score)
+    {
+        m_score = stage2Keypoint.m_scoreCand;
+        m_label = stage2Keypoint.m_label;
+    }
     m_score_sum += stage2Keypoint.m_scoreCand;
 
     // Keypoints is weighted sum of input keypoints.
