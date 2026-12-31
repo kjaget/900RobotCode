@@ -6,8 +6,10 @@
 // Each block handles 1 tag, each thread 1 point of the tag's grid
 __global__ static void decoderKeypointsKernel(DecoderKeypoints::Keypoint *output,
                                               uint32_t *counts,
+                                              float *cornerOutput,
                                               const float *confidences,
                                               const float *locations,
+                                              const float *corners,
                                               const float modelSize,
                                               const float centerVariance,
                                               const float minConfidence)
@@ -20,6 +22,12 @@ __global__ static void decoderKeypointsKernel(DecoderKeypoints::Keypoint *output
 
     const uint32_t tag = blockIdx.x;
     const uint32_t idx = threadIdx.x;
+
+    if (idx < DecoderKeypoints::CORNER_VALUES)
+    {
+        const uint32_t i = tag * DecoderKeypoints::CORNER_VALUES + idx;
+        cornerOutput[i] = corners[i];
+    }
 
     // Softmax of background, black, white
     const float *conf = confidences + static_cast<size_t>(tag) * 3 * POINTS;
@@ -87,14 +95,15 @@ DecoderKeypoints::~DecoderKeypoints()
     cudaSafeCall(cudaFreeHost(m_hCounts));
 }
 
-void DecoderKeypoints::detect(const float *confidences, const float *locations, const size_t batchSize,
+void DecoderKeypoints::detect(float *hCorners, const float *confidences, const float *locations, const float *corners,
+                              const size_t batchSize,
                               const float modelSize, const float centerVariance, cudaStream_t cudaStream)
 {
     if (batchSize > m_maxBatchSize)
     {
         throw std::runtime_error("DecoderKeypoints::detect : batch is too large");
     }
-    decoderKeypointsKernel<<<batchSize, GRID_POINTS, 0, cudaStream>>>(m_hKeypoints, m_hCounts, confidences, locations,
+    decoderKeypointsKernel<<<batchSize, GRID_POINTS, 0, cudaStream>>>(m_hKeypoints, m_hCounts, hCorners, confidences, locations, corners,
                                                                       modelSize, centerVariance, m_confidence);
     cudaSafeCall(cudaGetLastError());
 }

@@ -5,10 +5,10 @@
 #include <cuda_runtime.h>                  // for cudaFreeHost, cudaMallocHost
 #include <opencv2/core/hal/interface.h>    // for CV_64FC1
 #include <algorithm>                       // for min
-#include <opencv2/calib3d.hpp>             // for findHomography
 #include <opencv2/core/mat.inl.hpp>        // for Mat::at, _InputArray::_Input...
 #include "deeptag_ros/cuda_utils.h"        // for cudaSafeCall
 #include "deeptag_ros/gpu_image_wrapper.h"
+#include "deeptag_ros/homography.h"
 #include "deeptag_ros/image_format.h"      // for imageFormat
 #include "deeptag_ros/span.hpp"           // for span
 #include "vector_types.h"                  // for float2
@@ -41,46 +41,6 @@ DecoderEngine::DecoderEngine(const Options &options)
     : Engine(options)
 {
     setUseCudaGraph(true);
-    // Set this up as pinned memory so async copy of it is actually async
-    m_hH.resize(m_options.maxBatchSize);
-    for (int32_t i = 0; i < m_options.maxBatchSize; i++)
-    {
-        cudaSafeCall(cudaMallocHost(&(m_hH[i]), 9 * sizeof(float)));
-    }
-}
-
-DecoderEngine::~DecoderEngine()
-{
-    for (auto &h : m_hH)
-    {
-        cudaSafeCall(cudaFreeHost(h));
-    }
-    for (auto &preprocStream : m_preprocCudaStreams)
-    {
-        cudaSafeCall(cudaStreamDestroy(preprocStream));
-    }
-    for (auto &preprocEvent : m_preprocCudaEvents)
-    {
-        cudaSafeCall(cudaEventDestroy(preprocEvent));
-    }
-}
-
-bool DecoderEngine::loadNetwork()
-{
-    if (!Engine::loadNetwork())
-    {
-        return false;
-    }
-
-    m_decoderPreprocess.resize(m_options.maxBatchSize);
-    m_preprocCudaStreams.resize(m_options.maxBatchSize);
-    m_preprocCudaEvents.resize(m_options.maxBatchSize);
-    for (int32_t i = 0; i < m_options.maxBatchSize; i++)
-    {
-        cudaSafeCall(cudaStreamCreate(&m_preprocCudaStreams[i]));
-        cudaSafeCall(cudaEventCreate(&m_preprocCudaEvents[i]));
-    }
-    return true;
 }
 
 // Identify which regions of the original image in stage 1
@@ -101,7 +61,9 @@ void DecoderEngine::setROIs(const tcb::span<const std::array<cv::Point2d, 4>> &r
 
 cv::Mat DecoderEngine::getH(const size_t idx) const
 {
-    return m_Hs[idx];
+    cv::Mat ret(3, 3, CV_64FC1);
+    std::copy(m_Hs[idx].m.begin(), m_Hs[idx].m.end(), ret.ptr<double>());
+    return ret;
 }
 
 // Input image is stage 1 GPU input image, before being preprocessed, resized, whatever
@@ -118,25 +80,16 @@ void DecoderEngine::blobFromGpuImageWrappers(const std::vector<GpuImageWrapper> 
     const size_t outputHW = 256; // This assumes a square image
     // inputDimsFromInputImage has already made sure the image matches the model
     const size_t channels = m_inputDims[inputIdx].d[1];
-    const size_t imgSize = outputHW * outputHW * channels;
-    const size_t thisBatchSize = std::min(m_rois.size(), static_cast<size_t>(m_options.maxBatchSize));
-    //std::cout << "thisBatchSize = " << thisBatchSize << std::endl;
+    const size_t thisBatchSize = std::min({m_rois.size(), static_cast<size_t>(m_options.maxBatchSize), DecoderCrops::MAX_CROPS});
     // Get crop images ordered corners
     // Map the input tag to fixed positions in the output
     // image, leaving some room for a border
-    cv::Mat outputRoi(4, 2, CV_64FC1);
     constexpr double borderRatio = 0.15;
-    double borderWidth = outputHW * borderRatio;
-    outputRoi.at<double>(0,0) =            borderWidth - 0.5;
-    outputRoi.at<double>(0,1) =            borderWidth - 0.5;
-    outputRoi.at<double>(1,0) = outputHW - borderWidth - 0.5;
-    outputRoi.at<double>(1,1) =            borderWidth - 0.5;
-    outputRoi.at<double>(2,0) = outputHW - borderWidth - 0.5;
-    outputRoi.at<double>(2,1) = outputHW - borderWidth - 0.5;
-    outputRoi.at<double>(3,0) =            borderWidth - 0.5;
-    outputRoi.at<double>(3,1) = outputHW - borderWidth - 0.5;
+    constexpr double borderLow = outputHW * borderRatio - 0.5;
+    constexpr double borderHigh = outputHW - outputHW * borderRatio - 0.5;
+    const std::array<cv::Point2d, 4> outputRoi{{{borderLow, borderLow}, {borderHigh, borderLow}, {borderHigh, borderHigh}, {borderLow, borderHigh}}};
 
-    cv::Mat inputRoi(4, 2, CV_64FC1);
+    DecoderCrops crops;
     for (size_t batchIdx = 0; batchIdx < thisBatchSize; batchIdx++)
     {
         // Create a mapping from the input roi (tag corners) in
@@ -144,67 +97,37 @@ void DecoderEngine::blobFromGpuImageWrappers(const std::vector<GpuImageWrapper> 
         // Assign to a location in the output image with a border
         // to catch the tag corners even if the initial detection
         // is off by a bit.
-        for (int i = 0; i < 4; i++)
-        {
-            inputRoi.at<double>(i, 0) = m_rois[batchIdx][i].x;
-            inputRoi.at<double>(i, 1) = m_rois[batchIdx][i].y;
-        }
-
         // Note - we run output->input since this is how the preproc kernel works,
         // but that's acutally the inverse of what the rest of the code
         // needs for H matrix values. So compute H needed for the 
         // kernel extraction and save the inverse of that for the
         // rest of the code to use later on.
-        const cv::Mat H = cv::findHomography(outputRoi, inputRoi);
+        // 4 points on a line or on top of each other don't have one. Repeat 1 pixel for those, which won't decode
+        const Homography H = fitHomography(outputRoi, m_rois[batchIdx]).value_or(Homography{std::array<double, 9>{0, 0, 0, 0, 0, 0, 0, 0, 1}});
         m_Hs.push_back(H.inv());
 #ifdef DEBUG
-        std::cout << "input ROI = " << std::endl << "\t" << inputRoi << std::endl;
-        std::cout << "output ROI = " << std::endl << "\t" << outputRoi << std::endl;
-        std::cout << "H = " << std::endl << "\t" << H << std::endl;
-        std::cout << "H.inv() = " << std::endl << "\t" << H.inv() << std::endl;
+        printPoints("input ROI", m_rois[batchIdx]);
+        printPoints("output ROI", outputRoi);
+        std::cout << "H = " << std::endl << "\t" << cv::Mat(3, 3, CV_64FC1, const_cast<double *>(H.m.data())) << std::endl;
+        std::cout << "H.inv() = " << std::endl << "\t" << getH(batchIdx) << std::endl;
 #endif
-        // Use a separate H matrix for each batch entry since they
-        // might not be copied to the device before the next
-        // iteration writes over the same memory
         for (size_t i = 0; i < 9; i++)
         {
-            m_hH[batchIdx][i] = static_cast<float>(H.at<double>(i / 3, i % 3));
+            crops.m_H[batchIdx][i] = static_cast<float>(H.m[i] / H.m[8]);
         }
-        if (channels == 1)
-        {
-            cudaSafeCall(m_decoderPreprocess[batchIdx].decoderPreprocessGray(m_hH[batchIdx],
-                                                                             batchInput[0].getDataPtr(),
-                                                                             imageFormat::IMAGE_MONO8,
-                                                                             batchInput[0].cols(),
-                                                                             batchInput[0].rows(),
-                                                                             static_cast<float *>(m_buffers[inputIdx]) + batchIdx * imgSize,
-                                                                             outputHW,
-                                                                             outputHW,
-                                                                             float2{0., 1.},
-                                                                             m_preprocCudaStreams[batchIdx]));
-        }
-        else
-        {
-            cudaSafeCall(m_decoderPreprocess[batchIdx].decoderPreprocessRGB(m_hH[batchIdx],
-                                                                            batchInput[0].getDataPtr(),
-                                                                            imageFormat::IMAGE_RGB8,
-                                                                            batchInput[0].cols(),
-                                                                            batchInput[0].rows(),
-                                                                            static_cast<float *>(m_buffers[inputIdx]) + batchIdx * imgSize,
-                                                                            outputHW,
-                                                                            outputHW,
-                                                                            float2{0., 1.},
-                                                                            m_preprocCudaStreams[batchIdx]));
-        }
-        cudaSafeCall(cudaEventRecord(m_preprocCudaEvents[batchIdx], m_preprocCudaStreams[batchIdx]));
     }
-    // Each preproc kernel runs on a separate stream in to potentially
-    // extract multiple RoIs in parallel.  Wait for all of them to finish
-    // before running the inference kernel on the main stream.
-    for (size_t batchIdx = 0; batchIdx < thisBatchSize; batchIdx++)
-    {
-        cudaSafeCall(cudaStreamWaitEvent(getCudaStream(), m_preprocCudaEvents[batchIdx]));
-    }
+    // The kernel runs on the same stream as the network, so the network waits for it
+    cudaSafeCall(decoderPreprocess(crops,
+                                   thisBatchSize,
+                                   batchInput[0].getDataPtr(),
+                                   (channels == 1) ? imageFormat::IMAGE_MONO8 : imageFormat::IMAGE_RGB8,
+                                   batchInput[0].cols(),
+                                   batchInput[0].rows(),
+                                   static_cast<float *>(m_buffers[inputIdx]),
+                                   outputHW,
+                                   outputHW,
+                                   float2{0., 1.},
+                                   getCudaStream()));
 
 #ifdef DEBUG
     // Run these after waiting on the main stream so that the preproc kernel

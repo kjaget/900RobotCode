@@ -21,6 +21,7 @@ class DecoderKeypoints
 public:
     static constexpr uint32_t GRID_WIDTH = 32;
     static constexpr uint32_t GRID_POINTS = GRID_WIDTH * GRID_WIDTH;
+    static constexpr uint32_t CORNER_VALUES = 8;
 
     struct Keypoint
     {
@@ -44,11 +45,14 @@ public:
     void setConfidence(const float confidence) { m_confidence = confidence; }
 
     // Queue finding the keypoints for each tag in the batch
+    // hCorners - pinned host memory, gets CORNER_VALUES floats per tag, a copy of corners
     // confidences - for each tag, scores for background, then black, then white, for each point in the grid
     // locations - for each tag, x offsets then y offsets, for each point in the grid
+    // corners - for each tag, the network's output for its outer corners
     // modelSize - width and height of the network's input
     // centerVariance - scale of the location offsets, defined when training the model
-    void detect(const float *confidences, const float *locations, const size_t batchSize,
+    void detect(float *hCorners, const float *confidences, const float *locations, const float *corners,
+                const size_t batchSize,
                 const float modelSize, const float centerVariance, cudaStream_t cudaStream);
 
     // Keypoints for 1 tag of the batch. The queued work has to be finished before calling this or any function below

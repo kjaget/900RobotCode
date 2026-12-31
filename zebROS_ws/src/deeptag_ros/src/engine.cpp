@@ -501,43 +501,56 @@ bool Engine<CALIBRATOR>::runInference(const std::vector<std::vector<GpuImageWrap
 
     m_timings->start("Set_dynamic_tensors", m_inferenceCudaStream);
     // Use the size of the requested inputs to set any dynamic tensor dimensions
-    m_contextInputDims.clear();
+    bool shapesChanged = m_contextInputDims.size() != numInputs;
+    m_contextInputDims.resize(numInputs);
     for (size_t i = 0; i < numInputs; ++i) {
         const auto& batchInput = inputs[i];
         const auto dims = inputDimsFromInputImage(batchInput[0], m_inputDims[i]);
 
         const nvinfer1::Dims4 inputDims = {batchSize, dims.d[1], dims.d[2], dims.d[3]};
+        if (!shapesChanged && std::equal(inputDims.d, inputDims.d + inputDims.nbDims, m_contextInputDims[i].d))
+        {
+            continue;
+        }
         // printf("setInputShape, dims = %d %d %d %d\n", inputDims.d[0], inputDims.d[1], inputDims.d[2], inputDims.d[3]);
         if (!m_context->setInputShape(m_inputTensorNames[i].c_str(), inputDims)) // Define the batch size
         {
             std::cout << "===== Error =====" << std::endl;
             std::cout << "Context setInputShape failed" << std::endl;
+            m_contextInputDims.clear();
             return false;
         }
-        m_contextInputDims.push_back(inputDims);
+        m_contextInputDims[i] = inputDims;
+        shapesChanged = true;
     }
     m_timings->end("Set_dynamic_tensors");
-    // Update output shapes from newly supplied inputs
-    m_timings->start("Infer_shapes", m_inferenceCudaStream);
-    if (const int rc = m_context->inferShapes(0, nullptr))
+    // The rest of the setup only depends on the input shapes, so is still valid if they haven't changed since the last call
+    buffersResized = false;
+    if (shapesChanged)
     {
-        std::cout << "===== Error =====" << std::endl;
-        std::cout << "Context inferShapes failed, rc = " << rc << std::endl;
-        return false;
-    }
-    m_timings->end("Infer_shapes");
+        // Update output shapes from newly supplied inputs
+        m_timings->start("Infer_shapes", m_inferenceCudaStream);
+        if (const int rc = m_context->inferShapes(0, nullptr))
+        {
+            std::cout << "===== Error =====" << std::endl;
+            std::cout << "Context inferShapes failed, rc = " << rc << std::endl;
+            m_contextInputDims.clear();
+            return false;
+        }
+        m_timings->end("Infer_shapes");
 
-    // Ensure all dynamic bindings have been defined.
-    if (!m_context->allInputDimensionsSpecified()) {
-        throw std::runtime_error("Error, not all required dimensions specified.");
-    }
+        // Ensure all dynamic bindings have been defined.
+        if (!m_context->allInputDimensionsSpecified()) {
+            throw std::runtime_error("Error, not all required dimensions specified.");
+        }
 
-    m_timings->start("Allocate_input_tensors", m_inferenceCudaStream);
-    // Allocate (or reallocate, if sizes have changed) buffers for all input and output tensors
-    if (!allocateInputOutputTensors(buffersResized)) {
-        throw std::runtime_error("Error, allocateInputOutputTensors");
+        m_timings->start("Allocate_input_tensors", m_inferenceCudaStream);
+        // Allocate (or reallocate, if sizes have changed) buffers for all input and output tensors
+        if (!allocateInputOutputTensors(buffersResized)) {
+            throw std::runtime_error("Error, allocateInputOutputTensors");
+        }
+        m_timings->end("Allocate_input_tensors");
     }
-    m_timings->end("Allocate_input_tensors");
 
     m_timings->start("Blob_from_gpu_image", m_inferenceCudaStream);
     // Preprocess inputs directly into buffers allocated for them

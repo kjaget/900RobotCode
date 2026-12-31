@@ -1,11 +1,15 @@
+#ifndef __global__
+#define __global__
+#endif
+
 #include "deeptag_ros/decoder_preprocess.h"
 #include "deeptag_ros/cuda_utils.h"
-#include <iostream>
+#include "cuda_runtime.h"
 
-// Kernel to extract stage 2 tag images from full camera image into 3,256,256 tensors
+// Kernel to extract stage 2 tag images from full camera image into B,CH,256,256 tensors. The grid's z is the tag
 
-template <typename T, bool isBGR, bool isGray=false, bool threeOutputChannels=true>
-__global__ void gpuDecoderPreprocess(const float *H,
+template <typename T, bool isBGR, bool isGray>
+__global__ void gpuDecoderPreprocess(const DecoderCrops crops,
 									 const T *input, uint32_t iWidth, uint32_t iHeight,
 									 float *output, uint32_t oWidth, uint32_t oHeight,
 									 float multiplier, float min_value)
@@ -16,20 +20,22 @@ __global__ void gpuDecoderPreprocess(const float *H,
 	if ((x >= oWidth) || (y >= oHeight))
 		return;
 
+	const float *H = crops.m_H[blockIdx.z];
+
 	// Perspective warp
 	const float denom = H[6] * x + H[7] * y + H[8];
 	const float inputX = (H[0] * x + H[1] * y + H[2]) / denom;
 	const float inputY = (H[3] * x + H[4] * y + H[5]) / denom;
 
 	// Bilinear interpolation
-	const float cx = min(static_cast<float>(iWidth - 1), max(inputX, 0.0f));
-	const float cy = min(static_cast<float>(iHeight - 1), max(inputY, 0.0f));
+	const float cx = max(0.f, min(static_cast<float>(iWidth - 1), inputX));
+	const float cy = max(0.f, min(static_cast<float>(iHeight - 1), inputY));
 
 	const int x1 = int(cx);
 	const int y1 = int(cy);
 
-	const int x2 = min(x1 + 1, iWidth - 1);    // bounds check
-	const int y2 = min(y1 + 1, iHeight - 1);
+	const int x2 = max(0, min(x1 + 1, iWidth - 1));    // bounds check
+	const int y2 = max(0, min(y1 + 1, iHeight - 1));
 
 	// compute bilinear weights
 	const float x1d = cx - float(x1);
@@ -53,7 +59,7 @@ __global__ void gpuDecoderPreprocess(const float *H,
 		input[y2 * iWidth + x2]};
 
 	const uint32_t n = oWidth * oHeight; // size of one color channel
-	const uint32_t m = y * oWidth + x;	 // pixel offset into channel
+	const uint32_t m = blockIdx.z * n * (isGray ? 1 : 3) + y * oWidth + x;	 // offset of this pixel in its crop's first channel
 
 	if constexpr (!isGray)
 	{
@@ -74,96 +80,45 @@ __global__ void gpuDecoderPreprocess(const float *H,
 	{
 		const float gray = samples[0] * x1y1f + samples[1] * x2y1f + samples[2] * x1y2f + samples[3] * x2y2f;
 		output[m] = gray * multiplier + min_value;
-		if constexpr (threeOutputChannels)
-		{
-			output[n + m] = gray * multiplier + min_value;
-			output[2 * n + m] = gray * multiplier + min_value;
-		}
 	}
 }
-DecoderPreprocess::DecoderPreprocess(void)
+
+template <typename T, bool isBGR, bool isGray>
+static cudaError_t launchKernel(const DecoderCrops &crops, const size_t count,
+								const void *input, const size_t inputWidth, const size_t inputHeight,
+								float *output, const size_t outputWidth, const size_t outputHeight,
+								const float2 &range, cudaStream_t stream)
 {
-	cudaSafeCall(cudaMalloc(&m_dH, 9 * sizeof(float)));
+	const float multiplier = (range.y - range.x) / 255.0f;
+	const dim3 blockDim(16, 16);
+	const dim3 gridDim(iDivUp(outputWidth, blockDim.x), iDivUp(outputHeight, blockDim.y), count);
+	gpuDecoderPreprocess<T, isBGR, isGray><<<gridDim, blockDim, 0, stream>>>(crops, static_cast<const T *>(input), inputWidth, inputHeight,
+																				  output, outputWidth, outputHeight, multiplier, range.x);
+	return cudaGetLastError();
 }
-DecoderPreprocess::~DecoderPreprocess(void)
-{
-	cudaSafeCall(cudaFree(m_dH));
-}
-template <bool isBGR, bool isGray, bool threeOutputChannels>
-cudaError_t DecoderPreprocess::launchDecoderPreprocess(const float *hH, void *input, imageFormat format, size_t inputWidth, size_t inputHeight,
-													   float *output, size_t outputWidth, size_t outputHeight,
-													   const float2 &range, cudaStream_t stream)
+
+cudaError_t decoderPreprocess(const DecoderCrops &crops, const size_t count,
+							  const void *input, const imageFormat format, const size_t inputWidth, const size_t inputHeight,
+							  float *output, const size_t outputWidth, const size_t outputHeight,
+							  const float2 &range, cudaStream_t stream)
 {
 	if (!input || !output)
 	{
 		return cudaErrorInvalidDevicePointer;
 	}
-
-	if (inputWidth == 0 || outputWidth == 0 || inputHeight == 0 || outputHeight == 0)
+	if ((count == 0) || (count > DecoderCrops::MAX_CROPS) || (inputWidth == 0) || (outputWidth == 0) || (inputHeight == 0) || (outputHeight == 0))
 	{
 		return cudaErrorInvalidValue;
 	}
-
-	const float multiplier = (range.y - range.x) / 255.0f;
-
-	// launch kernel
-	const dim3 blockDim(16, 16);
-	const dim3 gridDim(iDivUp(outputWidth, blockDim.x), iDivUp(outputHeight, blockDim.y));
-
-	cudaSafeCall(cudaMemcpyAsync(m_dH, hH, 9 * sizeof(float), cudaMemcpyHostToDevice, stream));
-	//added BGR options
-	if constexpr (!isGray)
+	switch (format)
 	{
-		if ((format == imageFormat::IMAGE_RGB8) || (format == imageFormat::IMAGE_BGR8))
-			gpuDecoderPreprocess<uchar3, isBGR, isGray><<<gridDim, blockDim, 0, stream>>>(m_dH, (uchar3 *)input, inputWidth, inputHeight, output, outputWidth, outputHeight, multiplier, range.x);
-		else if ((format == imageFormat::IMAGE_RGBA8) || (format == imageFormat::IMAGE_BGRA8))
-			gpuDecoderPreprocess<uchar4, isBGR, isGray><<<gridDim, blockDim, 0, stream>>>(m_dH, (uchar4 *)input, inputWidth, inputHeight, output, outputWidth, outputHeight, multiplier, range.x);
-		else if ((format == imageFormat::IMAGE_RGB32F) || (format == imageFormat::IMAGE_BGR32F))
-			gpuDecoderPreprocess<float3, isBGR, isGray><<<gridDim, blockDim, 0, stream>>>(m_dH, (float3 *)input, inputWidth, inputHeight, output, outputWidth, outputHeight, multiplier, range.x);
-		else if ((format == imageFormat::IMAGE_RGBA32F) || (format == imageFormat::IMAGE_BGRA32F))
-			gpuDecoderPreprocess<float4, isBGR, isGray><<<gridDim, blockDim, 0, stream>>>(m_dH, (float4 *)input, inputWidth, inputHeight, output, outputWidth, outputHeight, multiplier, range.x);
-		else
-			return cudaErrorInvalidValue;
-	} 
-	else
-	{
-		// Mono8 option - 1 channel grayscale image, in either uint8_t or float format
-		if (format == imageFormat::IMAGE_MONO8)
-			gpuDecoderPreprocess<uint8_t, isBGR, isGray, threeOutputChannels><<<gridDim, blockDim, 0, stream>>>(m_dH, (uint8_t *)input, inputWidth, inputHeight, output, outputWidth, outputHeight, multiplier, range.x);
-		else if (format == imageFormat::IMAGE_MONO32F)
-			gpuDecoderPreprocess<float, isBGR, isGray, threeOutputChannels><<<gridDim, blockDim, 0, stream>>>(m_dH, (float *)input, inputWidth, inputHeight, output, outputWidth, outputHeight, multiplier, range.x);
-		else
-			return cudaErrorInvalidValue;
+	case imageFormat::IMAGE_MONO8:
+		return launchKernel<uint8_t, false, true>(crops, count, input, inputWidth, inputHeight, output, outputWidth, outputHeight, range, stream);
+	case imageFormat::IMAGE_RGB8:
+		return launchKernel<uchar3, false, false>(crops, count, input, inputWidth, inputHeight, output, outputWidth, outputHeight, range, stream);
+	case imageFormat::IMAGE_BGR8:
+		return launchKernel<uchar3, true, false>(crops, count, input, inputWidth, inputHeight, output, outputWidth, outputHeight, range, stream);
+	default:
+		return cudaErrorInvalidValue;
 	}
-
-	return cudaGetLastError();
-}
-
-// cudaSSDPreprocessRGB
-cudaError_t DecoderPreprocess::decoderPreprocessRGB(const float *hH, void *input, imageFormat format, size_t inputWidth, size_t inputHeight,
-													float *output, size_t outputWidth, size_t outputHeight,
-													const float2 &range, cudaStream_t stream)
-{
-	return launchDecoderPreprocess<false, false, false>(hH, input, format, inputWidth, inputHeight, output, outputWidth, outputHeight, range, stream);
-}
-
-// cudaSSDPreprocessBGR
-cudaError_t DecoderPreprocess::decoderPreprocessBGR(const float *hH, void *input, imageFormat format, size_t inputWidth, size_t inputHeight,
-													float *output, size_t outputWidth, size_t outputHeight,
-													const float2 &range, cudaStream_t stream)
-{
-	return launchDecoderPreprocess<true, false, false>(hH, input, format, inputWidth, inputHeight, output, outputWidth, outputHeight, range, stream);
-}
-
-cudaError_t DecoderPreprocess::decoderPreprocessGray(const float *hH, void *input, imageFormat format, size_t inputWidth, size_t inputHeight,
-													 float *output, size_t outputWidth, size_t outputHeight,
-													 const float2 &range, cudaStream_t stream)
-{
-	return launchDecoderPreprocess<false, true, false>(hH, input, format, inputWidth, inputHeight, output, outputWidth, outputHeight, range, stream);
-}
-cudaError_t DecoderPreprocess::decoderPreprocessGrayForThreeChannelOutput(const float *hH, void *input, imageFormat format, size_t inputWidth, size_t inputHeight,
-													 float *output, size_t outputWidth, size_t outputHeight,
-													 const float2 &range, cudaStream_t stream)
-{
-	return launchDecoderPreprocess<false, true, true>(hH, input, format, inputWidth, inputHeight, output, outputWidth, outputHeight, range, stream);
 }

@@ -122,14 +122,13 @@ void STagDecoderGPUWorker::runInference(std::vector<std::vector<Stage2KeypointGr
     m_stage2CornerPrior.generate(getModelSize(), 128, getModelSize(), {}, m_decodeEngine->getCudaStream());
     m_timing.end("decode_corner_priors");
 
-    m_corners.copyAsync(m_decodeEngine->getBufferByName("corner_locations_pred", 0),
-                        m_decodeEngine->getCudaStream());
-
     // Turn the network's output into a list of keypoints for each tag, dropping
-    // those which are background or have a low confidence
+    // those which are background or have a low confidence. Also copies the corners to the host
     m_timing.start("decode_keypoint_detect", m_decodeEngine->getCudaStream());
-    m_keypoints.detect(m_decodeEngine->getBufferByName("confidences_pred", 0),
+    m_keypoints.detect(m_corners.getHostBuffer(),
+                       m_decodeEngine->getBufferByName("confidences_pred", 0),
                        m_decodeEngine->getBufferByName("locations_pred", 0),
+                       m_decodeEngine->getBufferByName("corner_locations_pred", 0),
                        rois.size(),
                        getModelSize().x,
                        0.05f, // centerVariance - defined when training model so not configurable
@@ -424,6 +423,21 @@ std::vector<std::array<DecodedTag<GRID_SIZE>, 2>> STagDecoder<MARKER_DICT, GRID_
         }
     };
 
+    // Process the tags of a batch in parallel. This thread does the last one, since
+    // a single tag takes less time than waking up another thread and waiting for it.
+    auto runOnAllTags = [this](const auto &processTag, const size_t count)
+    {
+        for (size_t i = 0; i + 1 < count; i++)
+        {
+            m_threadPool.submit_detach([&processTag, i](int) { processTag(i); }, 0);
+        }
+        if (count > 0)
+        {
+            processTag(count - 1);
+        }
+        m_threadPool.wait_for_tasks();
+    };
+
     for (size_t batchStart = 0; batchStart < rois.size(); batchStart += m_maxBatchSize)
     {
         stage2KeypointGroups.clear();
@@ -435,21 +449,16 @@ std::vector<std::array<DecodedTag<GRID_SIZE>, 2>> STagDecoder<MARKER_DICT, GRID_
         std::vector<std::array<cv::Point2d, 4>> thisRois(rois.begin() + batchStart, rois.begin() + batchStart + thisBatchSize);
         runInference(stage2KeypointGroups, stage2Corners, Hs, detectInputs, thisRois);
 
-        for (size_t ii = 0; ii < thisBatchSize; ii++)
+        const auto processTag = [&](const size_t ii)
         {
-            m_threadPool.submit_detach(
-                [this, ii, batchStart, thisBatchSize, &ret, &stage2KeypointGroups, &stage2Corners, &Hs, &postProcess](int value)
-                {
-                    postProcess(ret[batchStart + ii][0],
-                                ii,
-                                stage2KeypointGroups[ii],
-                                stage2Corners[ii],
-                                Hs[ii],
-                                m_gpuWorkers[thisBatchSize - 1]->getCudaStream());
-                }, 0
-            );
-        } // loop over tags in batch
-        m_threadPool.wait_for_tasks();
+            postProcess(ret[batchStart + ii][0],
+                        ii,
+                        stage2KeypointGroups[ii],
+                        stage2Corners[ii],
+                        Hs[ii],
+                        m_gpuWorkers[thisBatchSize - 1]->getCudaStream());
+        };
+        runOnAllTags(processTag, thisBatchSize);
     } // loop over batch in batches
 
     // Iteration 2 : use the refined corners from iteration 1 to run inference
@@ -484,26 +493,24 @@ std::vector<std::array<DecodedTag<GRID_SIZE>, 2>> STagDecoder<MARKER_DICT, GRID_
         if (!thisRois.empty())
         {
             runInference(stage2KeypointGroups, stage2Corners, Hs, detectInputs, thisRois);
-            size_t inferenceResult = 0;
+            std::vector<size_t> tagIdxs; // index in ret of each inference result
             for (size_t ii = batchStart; (ii < jj); ii++)
             {
                 if (ret[ii][0].m_isValid)
                 {
-                    m_threadPool.submit_detach(
-                        [this, ii, inferenceResult, &ret, &stage2KeypointGroups, &stage2Corners, &Hs, thisRois, &postProcess](int value)
-                        {
-                            postProcess(ret[ii][1],
-                                        inferenceResult,
-                                        stage2KeypointGroups[inferenceResult],
-                                        stage2Corners[inferenceResult],
-                                        Hs[inferenceResult],
-                                        m_gpuWorkers[thisRois.size() - 1]->getCudaStream());
-                        }, 0
-                    );
-                    inferenceResult += 1;
+                    tagIdxs.push_back(ii);
                 }
             }
-            m_threadPool.wait_for_tasks();
+            const auto processTag = [&](const size_t ii)
+            {
+                postProcess(ret[tagIdxs[ii]][1],
+                            ii,
+                            stage2KeypointGroups[ii],
+                            stage2Corners[ii],
+                            Hs[ii],
+                            m_gpuWorkers[thisRois.size() - 1]->getCudaStream());
+            };
+            runOnAllTags(processTag, tagIdxs.size());
         }
     } // loop over all tags
 

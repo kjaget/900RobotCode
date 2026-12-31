@@ -1,44 +1,27 @@
 #ifndef DECODER_PREPROCESS_H__
 #define DECODER_PREPROCESS_H__
-#include <array>
+
+#include <cstddef>
+
 #include "cuda_runtime.h"  // for cudaError
 
 #include "deeptag_ros/image_format.h"
 
-class DecoderPreprocess
+// Homographies which map crop pixels to image pixels, 1 per tag, by row.
+// Passed to the kernel by value, so there's nothing to copy to the GPU first.
+struct DecoderCrops
 {
-    public:
-    DecoderPreprocess(void);
-
-    DecoderPreprocess(const DecoderPreprocess &other) = default;
-    DecoderPreprocess(DecoderPreprocess &&other) noexcept = default;
-
-    DecoderPreprocess &operator=(const DecoderPreprocess &other) = delete;
-    DecoderPreprocess &operator=(DecoderPreprocess &&other) noexcept = default;
-
-    virtual ~DecoderPreprocess();
-    cudaError_t decoderPreprocessRGB(const float *hH, void *input, imageFormat format, size_t inputWidth, size_t inputHeight,
-                                     float *output, size_t outputWidth, size_t outputHeight,
-                                     const float2 &range, cudaStream_t stream);
-    cudaError_t decoderPreprocessBGR(const float *hH, void *input, imageFormat format, size_t inputWidth, size_t inputHeight,
-                                     float *output, size_t outputWidth, size_t outputHeight,
-                                     const float2 &range, cudaStream_t stream);
-    // Preprocess from grayscale image for input into net expecting grayscale image
-    cudaError_t decoderPreprocessGray(const float *hH, void *input, imageFormat format, size_t inputWidth, size_t inputHeight,
-                                      float *output, size_t outputWidth, size_t outputHeight,
-                                      const float2 &range, cudaStream_t stream);
-    // Preprocess from grayscale image for input into net expecting three channel image
-    cudaError_t decoderPreprocessGrayForThreeChannelOutput(const float *hH, void *input, imageFormat format, size_t inputWidth, size_t inputHeight,
-                                                           float *output, size_t outputWidth, size_t outputHeight,
-                                                           const float2 &range, cudaStream_t stream);
-
-private:
-    template <bool isBGR, bool isGray, bool threeOutputChannels>
-    cudaError_t launchDecoderPreprocess(const float *hH, void *input, imageFormat format, size_t inputWidth, size_t inputHeight,
-                                        float *output, size_t outputWidth, size_t outputHeight,
-                                        const float2 &range, cudaStream_t stream);
-    float *m_dH;
+    static constexpr size_t MAX_CROPS = 8;
+    float m_H[MAX_CROPS][9];
 };
 
-#endif
+// Extract a square image of each tag from the full camera image, as input for the decoder network.
+// 1 kernel call does all count crops. Mono images give 1 channel per crop, color ones 3 (R, G, B planes).
+// output - room for count crops
+// range - values 0 and 255 in the input map to in the output
+cudaError_t decoderPreprocess(const DecoderCrops &crops, size_t count,
+                              const void *input, imageFormat format, size_t inputWidth, size_t inputHeight,
+                              float *output, size_t outputWidth, size_t outputHeight,
+                              const float2 &range, cudaStream_t stream);
 
+#endif

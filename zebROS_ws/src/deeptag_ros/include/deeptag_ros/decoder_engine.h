@@ -5,6 +5,7 @@
 
 #include "deeptag_ros/decoder_preprocess.h"
 #include "deeptag_ros/engine.h"
+#include "deeptag_ros/homography.h"
 
 class DecoderEngineCalibrator : public Int8EntropyCalibrator2
 {
@@ -38,9 +39,8 @@ public:
     DecoderEngine &operator=(const DecoderEngine &other) = delete;
     DecoderEngine &operator=(DecoderEngine &&other) noexcept = delete;
 
-    ~DecoderEngine() override;
+    ~DecoderEngine() override = default;
 
-    bool loadNetwork() override;
 
     void setROIs(const tcb::span<const std::array<cv::Point2d, 4>> &rois);
     cv::Mat getH(const size_t idx) const;
@@ -51,23 +51,6 @@ private:
 
     std::vector<std::array<cv::Point2d, 4>> m_rois; // regions of interest of the stage 1 image to decode as tags in this batch
 
-    // Decoder preprocess has internal state which needs to be
-    // kept separate per batch input when running preproc in parallel
-    std::vector<DecoderPreprocess> m_decoderPreprocess;
-    std::vector<cv::Mat> m_Hs;
-    // Holding space to set up async H2D memcpys of H matrix
-    // to device. Need one 9-entry slot (3x3 matrix) per batch
-    // size. We can't reuse between batches becuase this H2D
-    // copy is async, so we need to know each array content 
-    // is preserved until the async copy completes some time
-    // in the indefinite future.
-    std::vector<float *>m_hH{};
-
-    // Batch image preprocessing can run in parallel, so allocate a stream
-    // per max batch value. Also use an event per batch entry to let
-    // the main stream sync back up when all are completed
-    std::vector<cudaStream_t> m_preprocCudaStreams;
-    std::vector<cudaEvent_t> m_preprocCudaEvents;
+    std::vector<Homography> m_Hs; // maps the original image to each crop
 };
-
 #endif

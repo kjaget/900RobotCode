@@ -21,7 +21,9 @@ public:
     Stage2Corners &operator=(Stage2Corners &&other) noexcept = delete;
 
     virtual ~Stage2Corners();
-    void copyAsync(const float *dInferResults, cudaStream_t cudaStream);
+    // Pinned memory for this batch's raw inference results : 4 x then 4 y values for each tag.
+    // The GPU has to be done writing it before calling compute
+    float *getHostBuffer(void) { return m_hResults; }
     void compute(tcb::span<std::array<float2, 4>> &result, const tcb::span<const GridPriorValue> &priors, const float centerVariance);
 
     size_t getBatchSize(void) const
@@ -31,7 +33,6 @@ public:
 
 private:
     float *m_hResults{nullptr};   // this batch's raw inference results
-    cudaEvent_t m_dataReadyEvent; // used to track memcpy h2d into m_hResults from the GPU
     size_t m_batchSize{};         // number of tags in this batch
 };
 #endif
