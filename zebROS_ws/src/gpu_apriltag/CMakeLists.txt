@@ -22,6 +22,7 @@ find_package(catkin REQUIRED COMPONENTS
   sensor_msgs
   std_msgs
   gpu_apriltag_msgs
+  deeptag_ros
 )
 
 ## System dependencies are found with CMake's conventions
@@ -174,33 +175,11 @@ add_library(${PROJECT_NAME}
   src/stubs.cpp
   ${FRC971}/frc971/orin/apriltag.cc
   ${FRC971}/frc971/orin/apriltag_detect.cc
-  ${FRC971}/frc971/orin/aruco_dict.cpp
-  ${FRC971}/frc971/orin/confidence_filter.cu
   ${FRC971}/frc971/orin/cuda.cc
-  ${FRC971}/frc971/orin/cuda_event_timing.cc
-  ${FRC971}/frc971/orin/cuda_utils.cc
   ${FRC971}/frc971/orin/labeling_allegretti_2019_BKE.cc
   ${FRC971}/frc971/orin/line_fit_filter.cc
   ${FRC971}/frc971/orin/threshold.cc
-  ${FRC971}/frc971/orin/engine.cpp
-  ${FRC971}/frc971/orin/decoder_engine.cpp
-  ${FRC971}/frc971/orin/decoder_keypoints.cu
-  ${FRC971}/frc971/orin/decoder_preprocess.cu
-  ${FRC971}/frc971/orin/decoder_softmax.cu
-  ${FRC971}/frc971/orin/grid_prior.cu
-  ${FRC971}/frc971/orin/marker_dict.cpp
   ${FRC971}/frc971/orin/outline_filter.cpp
-  ${FRC971}/frc971/orin/stag_decoder.cpp
-  ${FRC971}/frc971/orin/stage2_corners.cpp
-  ${FRC971}/frc971/orin/stage2_keypoint_group.cu
-  ${FRC971}/frc971/orin/stage2_keypoint_group_trust.cpp
-  ${FRC971}/frc971/orin/stage2_keypoint_trust.cu
-  ${FRC971}/frc971/orin/stage2_keypoint.cu
-  ${FRC971}/frc971/orin/suppress_and_average_keypoints.cu
-  ${FRC971}/frc971/orin/unit_arucotag.cpp
-  ${FRC971}/frc971/orin/unit_chessboard_tag.cpp
-  ${FRC971}/frc971/orin/unit_tag_template.cpp
-  ${FRC971}/frc971/orin/warp_perspective_points.cpp
   ${FRC971}/third_party/apriltag/apriltag.c
   ${FRC971}/third_party/apriltag/apriltag_pose.c
   ${FRC971}/third_party/apriltag/apriltag_quad_thresh.c
