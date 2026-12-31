@@ -26,7 +26,9 @@ optimization_tolerance: 0.001
 optimization_max_time: 0.25
 
 # how far robot can diverge from straight-line path between waypoints (meters)
-path_distance_limit: 0.05
+# This has to leave enough room to curve through waypoints and to turn to the requested
+# direction at the end of the path. If it is too small, the robot slows down for both
+path_distance_limit: 0.5
 
 # Max robot translational velocity (meters/sec)
 max_vel: 4.0

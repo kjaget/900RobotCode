@@ -57,19 +57,21 @@ coral stations to the sides of the reef. All of these were measured.
 
 | Request | `path_distance_limit` | Paths passing every check |
 |---|---|---|
-| Start and end only | 0.05 m (2025 config) | 0 of 24, 8 of them drive into the reef |
+| Start and end only | 0.05 m | 0 of 24, 8 of them drive into the reef |
+| Start and end only | 0.5 m (2025 config) | 4 of 24, 8 of them drive into the reef |
 | Waypoints around the reef | 0.05 m | 8 of 24, the rest are 2 to 4 cm too close to the reef |
-| Waypoints around the reef | 0.5 m | 24 of 24 |
+| Waypoints around the reef | 0.5 m (2025 config) | 24 of 24 |
 
 21. **`behaviors/src/2025_align_to_reef_tagslam_base_traj.py` sends only a start and an end.** From a coral
     station to the far side of the reef, that goes straight through the reef. Add waypoints the way
     `waypoints_around_reef()` in `test/reef_paths_2025.py` does. The same file has x = 4.047 for tag 17,
     the field drawing and tagslam have 4.074. Tags 20 and 22 are 4.908 instead of 4.905.
     `2025_auto_rotating.py` has the same numbers.
-22. **`path_distance_limit: 0.05` in the 2025 config is too tight for waypoints.** Paths turn into straight
-    lines with a corner at each waypoint. The robot slows down for each one, which takes up to 0.29 s longer
-    than a limit of 0.5 m. It also leaves no room to turn to the requested direction at the end: with
-    only a start and an end, no path gets to the requested 0.5 m/s.
+22. **`path_distance_limit` is still 0.05 in the 2023 config.** It was the same in the 2025 one until
+    this test showed it is too tight. Paths turn into straight lines with a corner at each waypoint. The robot
+    slows down for each one, which takes up to 0.29 s longer than a limit of 0.5 m. It also leaves no
+    room to turn to the requested direction at the end: with only a start and an end, no path got to the
+    requested 0.5 m/s. The 2023 config wasn't tested.
 23. **A constraint zone can't raise a limit**, only lower it. So a request can't ask for more room to
     curve in one part of the field. The only way is changing `path_distance_limit` for every path.
 24. **Obstacle cost can't get a path with only 2 points around anything.** There's no waypoint for the

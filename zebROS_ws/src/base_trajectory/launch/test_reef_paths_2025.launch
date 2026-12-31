@@ -2,12 +2,13 @@
 <!--
 	Plan paths from the coral stations to every side of the reef, check them and
 	draw them. The results are written to the current directory.
-	Add direct:=true to see what happens without waypoints around the reef.
+		roslaunch base_trajectory test_reef_paths_2025.launch
+	See test/reef_paths_2025.py for the options and what is checked.
 -->
 <launch>
 	<arg name="direct"              default="false" />
-	<!-- The robot's config only allows 0.05 m, which isn't enough to follow a curve around the reef -->
-	<arg name="path_distance_limit" default="0.5" />
+	<!-- Leave empty to use the value from the robot's config -->
+	<arg name="path_distance_limit" default="" />
 	<arg name="clearance"           default="1.5" />
 	<arg name="view_time"           default="0.5" />
 	<arg name="approach_speed"      default="0" />
@@ -18,7 +19,7 @@
 	<!-- Use a separate namespace to keep away from the params and topics of a running robot -->
 	<group ns="reef_paths_2025">
 		<rosparam file="$(find base_trajectory)/config/2025_robot_base_trajectory.yaml" command="load" />
-		<param name="path_distance_limit" value="$(arg path_distance_limit)" />
+		<param name="path_distance_limit" value="$(arg path_distance_limit)" if="$(eval arg('path_distance_limit') != '')" />
 
 		<node name="base_trajectory_node" pkg="base_trajectory" type="base_trajectory_node" />
 		<node name="reef_paths_2025" pkg="base_trajectory" type="reef_paths_2025.py" output="screen" required="true"

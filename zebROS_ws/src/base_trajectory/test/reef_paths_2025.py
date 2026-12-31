@@ -6,16 +6,32 @@ station. It ends 1 m out from the center of a reef face, pointing at the face
 and moving towards it at 0.5 m/s.
 
 The robot has to stay 1.5 m or more away from the reef until it is in front of
-the face it is going to. After that it can get as close as it needs to. The planner doesn't know where the reef is, so
-that is done by adding waypoints around it. The robot also has to be facing the
-AprilTag on that face for long enough to see it while driving in.
+the face it is going to. After that it can get as close as it needs to. The
+planner doesn't know where the reef is, so that is done by adding waypoints
+around it. The robot also has to be facing the AprilTag on that face for long
+enough to see it while driving in.
 
 Every path is planned by the running base_trajectory node and then checked:
 does it start and end where it should, does the robot (the full square
 including bumpers, not only its center) stay clear of the reef and the walls,
-can it see the tag, and does it stay within the speed limit. Run it using
+can it see the tag, and does it stay within the speed limit.
+
+To run it, build and source the workspace, then
     roslaunch base_trajectory test_reef_paths_2025.launch
-Results are written as json, use plot_reef_paths_2025.py to draw them.
+It starts its own planner using the 2025 robot's config, so nothing else has to be
+running. It prints a line for each path, with any problems at the end of the
+line, and then how many of the 24 paths are good. These are written to
+the current directory:
+    reef_paths_2025.json       every path and its measurements
+    reef_paths_2025_field.png  all of the paths on the field, colored by speed
+    reef_paths_2025_paths.png  each path by itself
+Options to add to the end of the command:
+    direct:=true               only send the start and end, no waypoints
+    clearance:=1.5             distance to keep from the reef (m)
+    view_time:=0.5             how long the tag has to be in view at the end (s)
+    approach_speed:=1.5        speed limit for driving in to the reef (m/s)
+    path_distance_limit:=0.05  try a different value than the robot's config (m)
+    output:=/tmp/name.json     where to write the results
 """
 import argparse
 import json
