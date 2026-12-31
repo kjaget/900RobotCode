@@ -3,10 +3,11 @@
 	url = https://github.com/wpilibsuite/allwpilib.git
 [submodule "zebROS_ws/src/joystick_simulation_node"]
 	path = zebROS_ws/src/joystick_simulation_node
-	url = https://github.com/FRC900/joystick_simulation_node.git
-[submodule "971-Robot-Code"]
-	path = 971-Robot-Code
-	url = https://github.com/FRC900/971-Robot-Code.git
+	url = https://github.com/kjaget/joystick_simulation_node.git
 [submodule "cccl"]
 	path = cccl
 	url = https://github.com/NVIDIA/cccl.git
+[submodule "aos"]
+	path = aos
+	url = https://github.com/kjaget/aos.git
+	branch = deeptag
