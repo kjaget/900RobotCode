@@ -72,7 +72,9 @@ Engine<CALIBRATOR>::Engine(const Options &options)
     : m_options(options)
     , m_timings(std::make_unique<Timings>())
 {
-    cudaSafeCall(cudaStreamCreate(&m_inferenceCudaStream));
+    // Without this flag, anything using the default stream while a graph is captured makes the capture fail. That can be code in
+    // another thread, such as TensorRT loading the model for another camera
+    cudaSafeCall(cudaStreamCreateWithFlags(&m_inferenceCudaStream, cudaStreamNonBlocking));
     m_timings->setEnabled(false);
 }
 
@@ -326,6 +328,7 @@ void Engine<CALIBRATOR>::destroyCudaGraph(void)
 
 template<class CALIBRATOR>
 Engine<CALIBRATOR>::~Engine() {
+    cudaSafeCall(cudaStreamSynchronize(m_inferenceCudaStream));
     destroyCudaGraph();
     // Free the GPU memory
     for (auto & buffer : m_buffers) {
@@ -603,7 +606,8 @@ bool Engine<CALIBRATOR>::runInference(const std::vector<std::vector<GpuImageView
         m_context->enqueueV3(m_inferenceCudaStream);
         cudaSafeCall(cudaStreamSynchronize(m_inferenceCudaStream));
         destroyCudaGraph();
-        cudaSafeCall(cudaStreamBeginCapture(m_inferenceCudaStream, cudaStreamCaptureModeGlobal));
+        // Not the global mode. That makes CUDA calls in other threads fail until the capture ends, such as those for another camera
+        cudaSafeCall(cudaStreamBeginCapture(m_inferenceCudaStream, cudaStreamCaptureModeThreadLocal));
         m_context->enqueueV3(m_inferenceCudaStream);
         cudaSafeCall(cudaStreamEndCapture(m_inferenceCudaStream, &m_cudaGraph));
         cudaSafeCall(cudaGraphInstantiate(&m_cudaGraphInstance, m_cudaGraph, NULL, NULL, 0));

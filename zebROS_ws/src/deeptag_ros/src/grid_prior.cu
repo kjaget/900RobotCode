@@ -110,7 +110,8 @@ bool GridPrior<NUM_TILES, USE_SCALED_IMAGE, CLAMP>::generate(const ushort2 &mode
                                                                                                            imageSize,
                                                                                                            m_dOffsets);
         cudaSafeCall(cudaGetLastError());
-        cudaSafeCall(cudaMemcpy(m_hGridPriors, m_dGridPriors, sizeof(GridPriorValue) * (modelInputSize.y / stride) * (modelInputSize.x / stride) * (NUM_TILES + NUM_SCALED_IMAGES), cudaMemcpyDeviceToHost));
+        cudaSafeCall(cudaMemcpyAsync(m_hGridPriors, m_dGridPriors, sizeof(GridPriorValue) * (modelInputSize.y / stride) * (modelInputSize.x / stride) * (NUM_TILES + NUM_SCALED_IMAGES), cudaMemcpyDeviceToHost, cudaStream));
+        cudaSafeCall(cudaStreamSynchronize(cudaStream));
         m_modelInputSize = modelInputSize;
         m_imageSize = imageSize;
         m_stride = stride;

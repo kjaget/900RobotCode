@@ -96,7 +96,8 @@ void ConfidenceFilter<OUTPUT, GRID_DIM, PREDICATE>::detect(const std::array<cons
         std::cout << "Keypoint detector : generating CUDA graph buffersResize = " <<  buffersResized << " forceCudaGraphRegen = " << forceCudaGraphRegen << std::endl;
         cudaSafeCall(cudaStreamSynchronize(cudaStream));
         destroyCudaGraph();
-        cudaSafeCall(cudaStreamBeginCapture(cudaStream, cudaStreamCaptureModeGlobal));
+        // Not the global mode. That makes CUDA calls in other threads fail until the capture ends, such as those for another camera
+        cudaSafeCall(cudaStreamBeginCapture(cudaStream, cudaStreamCaptureModeThreadLocal));
         cuCompactor::compact(inputs,
                              m_dOutput,
                              m_hOutputCountPtr,

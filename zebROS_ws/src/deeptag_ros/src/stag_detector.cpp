@@ -23,7 +23,7 @@ template<size_t NUM_TILES, bool USE_SCALED_IMAGE>
 STagDetector<NUM_TILES, USE_SCALED_IMAGE>::STagDetector(Timings &timing)
     :m_timing{timing}
 {
-    cudaSafeCall(cudaStreamCreate(&m_ssdCudaStream));
+    cudaSafeCall(cudaStreamCreateWithFlags(&m_ssdCudaStream, cudaStreamNonBlocking)); // see Engine's constructor
     cudaSafeCall(cudaEventCreate(&m_engineDoneCudaEvent));
     cudaSafeCall(cudaEventCreate(&m_ssdDoneCudaEvent));
 
