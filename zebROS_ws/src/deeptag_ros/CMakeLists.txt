@@ -18,6 +18,7 @@ find_package(catkin REQUIRED COMPONENTS
   ddynamic_reconfigure
   field_obj
   geometry_msgs
+  gpu_apriltag_msgs
   image_geometry
   image_transport
   nodelet
@@ -192,6 +193,7 @@ add_library(deeptag SHARED
     src/stage2_keypoint_group_trust.cpp
     src/stage2_keypoint_trust.cu
     src/suppress_and_average_keypoints.cu
+    src/tag_finder.cpp
     src/unit_arucotag.cpp
     src/unit_chessboard_tag.cpp
     src/unit_tag_template.cpp
@@ -244,6 +246,7 @@ add_dependencies(deeptag_node
 
 add_library(deeptag_nodelet
 	src/deeptag_nodelet.cpp
+	src/tag_finder_nodelet.cpp
 )
 
 target_link_libraries(deeptag_nodelet

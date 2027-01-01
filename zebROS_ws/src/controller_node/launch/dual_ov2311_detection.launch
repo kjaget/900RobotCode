@@ -3,6 +3,7 @@
   <arg name="run_camera"           default="true" />
   <arg name="static_image"         default="false" />
   <arg name="run_gpu_apriltag"     default="true" />
+  <arg name="use_tag_finder"       default="false" />
   <arg name="run_calibrator"       default="false" />
 
   <arg name="cam0_name"            default="ov2311_0" />
@@ -14,6 +15,7 @@
     <arg name="run_camera"  value="$(arg run_camera)" />
     <arg name="static_image" value="$(arg static_image)" />
     <arg name="run_gpu_apriltag" value="$(arg run_gpu_apriltag)" />
+    <arg name="use_tag_finder" value="$(arg use_tag_finder)" />
     <arg name="run_calibrator" value="$(arg run_calibrator)" />
   </include>
 
@@ -23,6 +25,7 @@
     <arg name="run_camera"  value="$(arg run_camera)" />
     <arg name="static_image" value="$(arg static_image)" />
     <arg name="run_gpu_apriltag" value="$(arg run_gpu_apriltag)" />
+    <arg name="use_tag_finder" value="$(arg use_tag_finder)" />
     <arg name="run_calibrator" value="$(arg run_calibrator)" />
   </include>
 

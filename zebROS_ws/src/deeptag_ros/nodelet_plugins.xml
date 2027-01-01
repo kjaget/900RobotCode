@@ -4,5 +4,10 @@
 			Nodelet for detecting AprilTags using CUDA-optimized deeptag library
 		</description>
 	</class>
+	<class name="deeptag_ros/TagFinderNodelet" type="deeptag_ros::TagFinderNodelet" base_class_type="nodelet::Nodelet">
+		<description>
+			Nodelet which finds AprilTags with a small network and reads them with the deeptag decoder. Can take the place of gpu_apriltag's
+		</description>
+	</class>
 </library>
 

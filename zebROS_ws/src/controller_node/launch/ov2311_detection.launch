@@ -14,6 +14,8 @@
   <arg name="run_camera"           default="true" />
   <arg name="static_image"         default="false" />
   <arg name="run_gpu_apriltag"     default="true" />
+  <!-- Use the tag finder network and DeepTag decoder instead of gpu_apriltag. Topics stay the same -->
+  <arg name="use_tag_finder"       default="false" />
   <arg name="run_calibrator"       default="false" />
 
   <!-- Name of the Nodelet Manager -->
@@ -58,7 +60,7 @@
     </node>
   </group>
   -->
-  <node pkg="nodelet" type="nodelet" name="apriltag_detection_$(arg camera_name)" args="load frc971_gpu_apriltag/FRC971GpuApriltagNodelet /$(arg nodelet_manager_name)" if="$(eval run_gpu_apriltag)" launch-prefix="$(arg launch_prefix)" output="screen" >
+  <node pkg="nodelet" type="nodelet" name="apriltag_detection_$(arg camera_name)" args="$(eval 'load ' + ('deeptag_ros/TagFinderNodelet' if arg('use_tag_finder') else 'frc971_gpu_apriltag/FRC971GpuApriltagNodelet') + ' /' + arg('nodelet_manager_name'))" if="$(eval run_gpu_apriltag)" launch-prefix="$(arg launch_prefix)" output="screen" >
     <remap from="image_raw" to="/$(arg camera_name)/image_raw" />
     <remap from="/apriltag_$(arg camera_name)/apriltag_detection/tag_detection_msg" to="/apriltag_$(arg camera_name)/tag_detection_msg"/>
     <rosparam file="$(find apriltag_launch)/config/detector_config.yaml" command="load"/>
